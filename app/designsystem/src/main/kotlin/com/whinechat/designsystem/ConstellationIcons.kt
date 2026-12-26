@@ -34,8 +34,8 @@ object ConstellationIcons {
 
     private fun PathBuilder.circleOutline(cx: Float, cy: Float, r: Float) {
         moveTo(cx - r, cy)
-        arcTo(cx - r, cy - r, cx + r, cy + r, 180f, 180f, false)
-        arcTo(cx - r, cy - r, cx + r, cy + r, 0f, 180f, false)
+        arcTo(r, r, 0f, isMoreThanHalf = true, isPositiveArc = true, cx + r, cy)
+        arcTo(r, r, 0f, isMoreThanHalf = true, isPositiveArc = true, cx - r, cy)
         close()
     }
 

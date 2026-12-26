@@ -146,7 +146,7 @@ class RustBackedEngine(
         }
     }
 
-    private val nostrTransport by lazy {
+    private val nostrTransport: NostrRelayTransport by lazy {
         NostrRelayTransport(
             onPeerDiscovered = { peer, xPub ->
                 peerX25519[peer.publicKeyHex] = xPub

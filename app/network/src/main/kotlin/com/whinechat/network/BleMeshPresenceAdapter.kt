@@ -134,7 +134,7 @@ class BleMeshPresenceAdapter(private val context: Context) {
         stopAdvertising()
         val settings = AdvertiseSettings.Builder()
             .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_POWER)
-            .setTxPowerLevel(AdvertiseSettings.TX_POWER_LOW)
+            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_LOW)
             .setConnectable(true)
             .build()
         val data = AdvertiseData.Builder()
