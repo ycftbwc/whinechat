@@ -428,6 +428,7 @@ pub fn ratchet_decrypt_json(session_json: String, message_json: String, aad: Str
 }
 
 #[uniffi::export]
+#[allow(clippy::field_reassign_with_default)]
 pub fn classify_and_escalate(
     dns_mismatch: i32,
     tcp_syn_drop: i32,
@@ -447,10 +448,8 @@ pub fn classify_and_escalate(
         throughput_cliff,
         all_egress_dead,
     };
-    let mut ctrl = whinechat_transport::EscalationController {
-        max_resistance_mode: max_resistance,
-        ..Default::default()
-    };
+    let mut ctrl = whinechat_transport::EscalationController::default();
+    ctrl.max_resistance_mode = max_resistance;
     let stage = ctrl.update(&sig, is_helper_mobile, active_or_charging_wifi) as i32;
     let class = format!("{:?}", ctrl.last_blocking);
     let plain = ctrl.plain_status_sentence().to_string();
