@@ -1,0 +1,48 @@
+name: Generate Encrypted Signing Keys
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate passphrase secret exists
+        env:
+          KEY_BACKUP_PASSPHRASE: ${{ secrets.KEY_BACKUP_PASSPHRASE }}
+        run: |
+          if [ -z "$KEY_BACKUP_PASSPHRASE" ]; then
+            echo "ERROR: Set repository secret KEY_BACKUP_PASSPHRASE before running this workflow." >&2
+            exit 1
+          fi
+      - name: Generate Android keystore and Ed25519 release key (never printed)
+        env:
+          KEY_BACKUP_PASSPHRASE: ${{ secrets.KEY_BACKUP_PASSPHRASE }}
+        run: |
+          set +x
+          WORK="$RUNNER_TEMP/keys"
+          mkdir -p "$WORK"
+          keytool -genkeypair -noprompt \
+            -keystore "$WORK/whinechat-release.jks" \
+            -storepass "$KEY_BACKUP_PASSPHRASE" \
+            -keypass "$KEY_BACKUP_PASSPHRASE" \
+            -alias "whinechat" \
+            -keyalg RSA -keysize 4096 -validity 10000 \
+            -dname "CN=WhineChat Release, O=WhineChat, C=XX" >/dev/null 2>&1
+          openssl genpkey -algorithm ED25519 -out "$WORK/release-ed25519.pem" >/dev/null 2>&1
+          openssl pkey -in "$WORK/release-ed25519.pem" -pubout -out "$WORK/release-ed25519.pub.pem" >/dev/null 2>&1
+          tar -C "$WORK" -cf "$RUNNER_TEMP/keys.tar" .
+          openssl enc -aes-256-cbc -pbkdf2 -salt -in "$RUNNER_TEMP/keys.tar" \
+            -out "$RUNNER_TEMP/whinechat-signing-keys.tar.enc" \
+            -pass env:KEY_BACKUP_PASSPHRASE
+          rm -rf "$WORK" "$RUNNER_TEMP/keys.tar"
+          echo "Encrypted key archive created. Public key fingerprint written only inside encrypted archive."
+      - uses: actions/upload-artifact@v4
+        with:
+          name: whinechat-signing-keys-encrypted
+          path: ${{ runner.temp }}/whinechat-signing-keys.tar.enc
+          retention-days: 1

@@ -1,7 +1,15 @@
+pub mod carriers;
+pub mod escalation;
 pub mod pool;
 pub mod traits;
 pub mod transports;
 
+pub use carriers::{
+    bytes_to_fsk_tones, encode_dns_txt_query, encode_dns_tunnel_labels, encode_mqtt_connect,
+    encode_mqtt_publish, reassemble_animated_qr_frames, split_animated_qr_frames, wrap_lora_frame,
+    TorBridgeLine, I2P_SAM_HELLO,
+};
+pub use escalation::{classify_blocking, BlockingClass, EscalationController, FailureSignals};
 pub use pool::{InstancePool, PublicInstance};
 pub use traits::{
     CostEstimate, FingerprintRisk, Transport, TransportError, TransportFrame, TransportHealth,
@@ -56,5 +64,34 @@ mod tests {
         let msg = encode_dht_ping(b"aa", &node);
         assert!(msg.starts_with(b"d1:ad2:id20:"));
         assert!(msg.ends_with(b"1:y1:qe"));
+    }
+
+    #[test]
+    fn escalation_classifies_blocking_and_respects_helper_guard() {
+        let mut ctrl = EscalationController::default();
+        let sni = FailureSignals {
+            tls_rst_after_client_hello: 3,
+            ..Default::default()
+        };
+        assert_eq!(classify_blocking(&sni), BlockingClass::SniBlocking);
+        assert_eq!(ctrl.update(&sni, false, true), 3);
+
+        let shutdown = FailureSignals {
+            all_egress_dead: true,
+            ..Default::default()
+        };
+        assert_eq!(ctrl.update(&shutdown, true, false), 3);
+        assert_eq!(ctrl.update(&shutdown, false, true), 5);
+    }
+
+    #[test]
+    fn mqtt_doh_qr_and_tor_codecs_work() {
+        assert_eq!(encode_mqtt_connect("wc-anon", 60)[0], 0x10);
+        assert_eq!(encode_mqtt_publish("wc/t", b"hi")[0], 0x30);
+        assert!(encode_dns_txt_query(7, "example.org").len() > 20);
+        assert!(TorBridgeLine::parse("obfs4 192.0.2.1:443 ABC", "official").is_some());
+        let data = b"animated-qr-contact-card-bundle-test-payload";
+        let frames = split_animated_qr_frames(data, 16);
+        assert_eq!(reassemble_animated_qr_frames(&frames).unwrap(), data);
     }
 }

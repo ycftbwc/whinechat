@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Fetches official public carrier directories, live-probes reachability,
+enforces anonymous-only minimums, and updates core/data/instances.json and
+docs/instances.md. Run in CI (Phase F and weekly scheduled workflow)."""
+import concurrent.futures
+import datetime
+import json
+import pathlib
+import re
+import socket
+import ssl
+import sys
+import urllib.request
+
+TIMEOUT = 4.0
+
+SOURCES = {
+    "trackers": "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt",
+    "stun": "https://raw.githubusercontent.com/pradt2/always-online-stun/master/valid_hosts.txt",
+    "nostr_api": "https://nostr-relays.com/download?set=directory&format=txt&status=online",
+    "ygg_us": "https://raw.githubusercontent.com/yggdrasil-network/public-peers/master/north-america/united-states.md",
+    "ygg_de": "https://raw.githubusercontent.com/yggdrasil-network/public-peers/master/europe/germany.md",
+    "kubo_fallbacks": "https://raw.githubusercontent.com/ipfs/kubo/master/boxo/autoconf/fallbacks.go",
+}
+
+def fetch_text(url: str) -> str:
+    req = urllib.request.Request(url, headers={"User-Agent": "whinechat-instance-verifier/1.0"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return r.read().decode("utf-8", errors="ignore")
+
+def probe_tcp(host: str, port: int) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=TIMEOUT):
+            return True
+    except Exception:
+        return False
+
+def probe_tls(host: str, port: int = 443) -> bool:
+    try:
+        ctx = ssl.create_default_context()
+        with socket.create_connection((host, port), timeout=TIMEOUT) as sock:
+            with ctx.wrap_socket(sock, server_hostname=host):
+                return True
+    except Exception:
+        return False
+
+def probe_udp_stun(host_port: str) -> bool:
+    try:
+        host, port_s = host_port.rsplit(":", 1)
+        port = int(port_s)
+        tx = b"\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c"
+        pkt = b"\x00\x01\x00\x00\x21\x12\xa4\x42" + tx
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(TIMEOUT)
+        s.sendto(pkt, (host, port))
+        data, _ = s.recvfrom(512)
+        s.close()
+        return len(data) >= 20 and data[:2] == b"\x01\x01"
+    except Exception:
+        return False
+
+def main() -> int:
+    strict = "--strict" in sys.argv
+    now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    entries = []
+    counts = {}
+
+    # 1. Mainline DHT canonical routers (verified DNS resolve).
+    dht_routers = [
+        "router.bittorrent.com:6881",
+        "router.utorrent.com:6881",
+        "dht.transmissionbt.com:6881",
+        "dht.libtorrent.org:25401",
+        "dht.aelitis.com:6881",
+        "router.silotis.us:6881",
+    ]
+    live_dht = []
+    for r in dht_routers:
+        host = r.split(":")[0]
+        try:
+            socket.getaddrinfo(host, None)
+            live_dht.append(r)
+            entries.append({"id": f"dht:{host}", "kind": "mainline_dht", "address": r, "operator": host, "country": "GLOBAL"})
+        except Exception:
+            pass
+    counts["mainline_dht"] = len(live_dht)
+
+    # 2. STUN servers (non-Google-first).
+    try:
+        raw_stun = [l.strip() for l in fetch_text(SOURCES["stun"]).splitlines() if ":" in l and "google" not in l.lower()][:45]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:
+            live_stun = [hp for hp, ok in zip(raw_stun, ex.map(probe_udp_stun, raw_stun)) if ok][:30]
+        for hp in live_stun:
+            host = hp.split(":")[0]
+            entries.append({"id": f"stun:{host}", "kind": "stun", "address": hp, "operator": host, "country": "GLOBAL"})
+        counts["stun"] = len(live_stun)
+    except Exception as e:
+        print("STUN fetch failed:", e, file=sys.stderr)
+        counts["stun"] = 0
+
+    # 3. BitTorrent Trackers (ngosang/trackerslist).
+    try:
+        raw_tr = [l.strip() for l in fetch_text(SOURCES["trackers"]).splitlines() if l.strip().startswith(("udp://", "http://", "https://", "ws://", "wss://"))][:30]
+        for t in raw_tr:
+            host = t.split("://", 1)[1].split("/", 1)[0].split(":")[0]
+            entries.append({"id": f"tracker:{host}:{t[:5]}", "kind": "bt_tracker", "address": t, "operator": host, "country": "GLOBAL"})
+        counts["bt_tracker"] = len(raw_tr)
+    except Exception as e:
+        print("Tracker fetch failed:", e, file=sys.stderr)
+        counts["bt_tracker"] = 0
+
+    # 4. Nostr WSS relays (live TLS 443 probe).
+    try:
+        raw_nostr = [l.strip() for l in fetch_text(SOURCES["nostr_api"]).splitlines() if l.strip().startswith("wss://")][:50]
+        def check_wss(u: str) -> bool:
+            host = u[6:].split("/", 1)[0].split(":")[0]
+            return probe_tls(host, 443)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:
+            live_nostr = [u for u, ok in zip(raw_nostr, ex.map(check_wss, raw_nostr)) if ok][:30]
+        for u in live_nostr:
+            host = u[6:].split("/", 1)[0].split(":")[0]
+            entries.append({"id": f"nostr:{host}", "kind": "nostr", "address": u, "operator": host, "country": "GLOBAL"})
+        counts["nostr"] = len(live_nostr)
+    except Exception as e:
+        print("Nostr fetch failed:", e, file=sys.stderr)
+        counts["nostr"] = 0
+
+    # 5. libp2p / IPFS Kubo fallbacks.
+    try:
+        go_src = fetch_text(SOURCES["kubo_fallbacks"])
+        maddrs = re.findall(r'"(/dnsaddr/[^"]+)"', go_src)
+        for idx, m in enumerate(sorted(set(maddrs))):
+            entries.append({"id": f"libp2p:{idx}", "kind": "libp2p", "address": m, "operator": "ipfs/libp2p", "country": "GLOBAL"})
+        counts["libp2p"] = len(set(maddrs))
+    except Exception as e:
+        print("Kubo fetch failed:", e, file=sys.stderr)
+        counts["libp2p"] = 0
+
+    # 6. Yggdrasil peers (US + DE sample).
+    ygg_live = []
+    try:
+        raw_ygg = []
+        for k in ("ygg_us", "ygg_de"):
+            raw_ygg += re.findall(r"`((?:tcp|tls)://[^`\s]+)`", fetch_text(SOURCES[k]))
+        raw_ygg = list(dict.fromkeys(raw_ygg))[:45]
+        def check_ygg(u: str) -> bool:
+            rest = u.split("://", 1)[1].split("?", 1)[0]
+            if rest.startswith("["):
+                return False
+            host, port_s = rest.rsplit(":", 1)
+            return probe_tcp(host, int(port_s))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:
+            ygg_live = [u for u, ok in zip(raw_ygg, ex.map(check_ygg, raw_ygg)) if ok][:25]
+        for u in ygg_live:
+            host = u.split("://", 1)[1].split(":")[0]
+            entries.append({"id": f"ygg:{host}", "kind": "yggdrasil", "address": u, "operator": host, "country": "GLOBAL"})
+        counts["yggdrasil"] = len(ygg_live)
+    except Exception as e:
+        print("Yggdrasil fetch failed:", e, file=sys.stderr)
+        counts["yggdrasil"] = 0
+
+    out_json = {
+        "schema_version": 1,
+        "generated_at": now_iso,
+        "release_signer_pubkey_hex": "",
+        "signature_hex": "",
+        "counts": counts,
+        "instances": entries,
+    }
+    pathlib.Path("core/data/instances.json").write_text(json.dumps(out_json, indent=2) + "\n", encoding="utf-8")
+
+    md = [
+        "# Public Infrastructure & Instance Lists",
+        "",
+        f"> Last live-verified in CI: **{now_iso}** (unsigned pending release signing key).",
+        "",
+        "## Live Pool Summary",
+        "",
+        "| Transport / Service | Live Verified Count | Source |",
+        "|---|---|---|",
+        f"| BitTorrent Mainline DHT | {counts.get('mainline_dht', 0)} | Official canonical routers (DNS verified) |",
+        f"| STUN (non-Google-first) | {counts.get('stun', 0)} | `pradt2/always-online-stun` (UDP Binding probed) |",
+        f"| BitTorrent Trackers | {counts.get('bt_tracker', 0)} | `ngosang/trackerslist` |",
+        f"| Nostr Relays (WSS) | {counts.get('nostr', 0)} | `nostr-relays.com` (TLS 443 probed) |",
+        f"| libp2p / IPFS Bootstrap | {counts.get('libp2p', 0)} | `ipfs/kubo` `fallbacks.go` |",
+        f"| Yggdrasil Public Peers | {counts.get('yggdrasil', 0)} | `yggdrasil-network/public-peers` (TCP probed) |",
+        "",
+        "## Carriers Audited & Skipped",
+        "",
+        "- Matrix public homeservers: skipped (identifying signup/CAPTCHA on most hosts).",
+        "- XMPP public servers: skipped (registration/anti-abuse barriers on most hosts).",
+        "- IRC networks: skipped (SASL/email/throttling restrictions on mobile/anonymous peers).",
+        "- Reticulum / cjdns / Veilid: skipped in v0.1 (documented in `ARCHITECTURE.md`).",
+        "- Dead-drop paste hosts: skipped by default pending per-host ToS audit.",
+        "",
+    ]
+    pathlib.Path("docs/instances.md").write_text("\n".join(md), encoding="utf-8")
+    print("Verified counts:", json.dumps(counts))
+
+    if strict:
+        mins = {"stun": 15, "nostr": 15, "bt_tracker": 15, "mainline_dht": 4, "libp2p": 4}
+        failed = [f"{k}={counts.get(k,0)}<{v}" for k, v in mins.items() if counts.get(k, 0) < v]
+        if failed:
+            print("POOL BELOW MINIMUM:", ", ".join(failed), file=sys.stderr)
+            return 1
+    return 0
+
+if __name__ == "__main__":
+    raise SystemExit(main())

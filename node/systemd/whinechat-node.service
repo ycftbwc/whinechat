@@ -1,0 +1,30 @@
+[Unit]
+Description=WhineChat Headless Always-on Full Node
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=whinechat
+Group=whinechat
+ExecStart=/usr/local/bin/whinechat-node --data-dir /var/lib/whinechat --config /etc/whinechat/config.toml run
+Restart=on-failure
+RestartSec=10
+
+# Hardening for unprivileged operation (safe for Raspberry Pi & VPS)
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/whinechat
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryMax=256M
+CPUQuota=80%
+
+[Install]
+WantedBy=multi-user.target

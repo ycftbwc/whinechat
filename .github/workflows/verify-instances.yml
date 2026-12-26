@@ -1,0 +1,35 @@
+name: Verify Public Instance Lists
+
+on:
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch official directories and live-probe instances
+        run: python3 scripts/verify_instances.py --strict
+      - name: Open PR with refreshed instance list
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet core/data/instances.json docs/instances.md; then
+            echo "No instance list changes."
+            exit 0
+          fi
+          BRANCH="bot/instances-$(date -u +%Y%m%d)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add core/data/instances.json docs/instances.md
+          git commit -m "chore(instances): refresh live-verified public carrier lists"
+          git push -u origin "$BRANCH"
+          gh pr create --title "Refresh public instance lists ($(date -u +%Y-%m-%d))" --body "Automated weekly liveness check from official directories."

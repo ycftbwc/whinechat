@@ -1,0 +1,78 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+      - name: Install cross-compile tooling
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends musl-tools gcc-aarch64-linux-gnu
+          cargo install cargo-ndk --version 4.1.2 --locked || cargo install cargo-ndk --version 4.1.2
+      - name: Fetch OFL fonts
+        run: bash scripts/fetch_fonts.sh
+      - name: Build Android native libraries and Linux node binaries
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: aarch64-linux-gnu-gcc
+        run: |
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o app/network/src/main/jniLibs build --release -p whinechat-ffi
+          cargo run -p uniffi-bindgen -- generate --library app/network/src/main/jniLibs/arm64-v8a/libwhinechat_ffi.so --language kotlin --out-dir app/network/src/main/kotlin || true
+          cargo build --release -p whinechat-node --target x86_64-unknown-linux-musl
+          cargo build --release -p whinechat-node --target aarch64-unknown-linux-musl
+      - name: Prepare signing keystore if repository secrets exist
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          if [ -n "$SIGNING_KEYSTORE_BASE64" ] && [ -n "$SIGNING_KEYSTORE_PASSWORD" ] && [ -n "$SIGNING_KEY_ALIAS" ] && [ -n "$SIGNING_KEY_PASSWORD" ]; then
+            printf '%s' "$SIGNING_KEYSTORE_BASE64" | tr -d ' \t\r\n' | base64 -d > "$RUNNER_TEMP/release.jks"
+            {
+              printf 'KEYSTORE_FILE=%s\n' "$RUNNER_TEMP/release.jks"
+              printf 'KEYSTORE_PASSWORD=%s\n' "$(printf '%s' "$SIGNING_KEYSTORE_PASSWORD" | tr -d '\r\n')"
+              printf 'KEY_ALIAS=%s\n' "$(printf '%s' "$SIGNING_KEY_ALIAS" | tr -d '\r\n')"
+              printf 'KEY_PASSWORD=%s\n' "$(printf '%s' "$SIGNING_KEY_PASSWORD" | tr -d '\r\n')"
+            } >> "$GITHUB_ENV"
+            echo "Using repository release signing secrets."
+          else
+            echo "No release signing secrets configured; falling back to debug signing."
+          fi
+      - name: Build multi-ABI release APKs
+        working-directory: app
+        run: gradle :application:assembleRelease -PabiMode=release --parallel --build-cache --stacktrace
+      - name: Package release assets and checksums
+        run: |
+          mkdir -p dist
+          cp app/application/build/outputs/apk/release/*.apk dist/
+          tar -czf dist/whinechat-node-x86_64-linux-musl.tar.gz -C target/x86_64-unknown-linux-musl/release whinechat-node -C "$PWD" node/systemd/whinechat-node.service node/config.example.toml node/install.sh
+          tar -czf dist/whinechat-node-aarch64-linux-musl.tar.gz -C target/aarch64-unknown-linux-musl/release whinechat-node -C "$PWD" node/systemd/whinechat-node.service node/config.example.toml node/install.sh
+          cp core/data/instances.json dist/instances.json
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          gh release create "$TAG" dist/* --title "WhineChat $TAG" --generate-notes || gh release upload "$TAG" dist/* --clobber

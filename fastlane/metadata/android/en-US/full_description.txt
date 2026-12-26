@@ -1,0 +1,1 @@
+WhineChat helps you discover people who share your interests, music, hobbies, and coarse region with no backend server, no account service, and no Google Play Services dependency. Everything stays encrypted on-device and works offline with zero peers.
