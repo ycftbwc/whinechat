@@ -17,6 +17,7 @@ pub mod webtransport_bridge;
 
 /// Installs the pure-Rust `ring` CryptoProvider as the process-wide `rustls`
 /// default once so `wtransport` / `arti-client` / `tokio-rustls` never panic.
+#[allow(deprecated)]
 pub fn ensure_rustls_ring_provider() {
     static INIT: std::sync::Once = std::sync::Once::new();
     INIT.call_once(|| {

@@ -146,31 +146,29 @@ impl UdpSocket for InlineUdpSocket {
         Self::bind_with_mtu(address, 1500)
     }
 
-    fn bind_with_mtu(address: SocketAddr, mtu: usize) -> impl Future<Output = Option<Self>> {
-        async move {
-            let socket = match address {
-                SocketAddr::V4(_) => Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP)).ok()?,
-                SocketAddr::V6(_) => {
-                    let s = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP)).ok()?;
-                    s.set_only_v6(true).ok()?;
-                    s
-                }
-            };
-            socket.set_nonblocking(true).ok()?;
-            socket.bind(&address.into()).ok()?;
-            Some(Self {
-                socket: Arc::new(net::UdpSocket::from_std(std::net::UdpSocket::from(socket)).ok()?),
-                mtu,
-            })
-        }
+    async fn bind_with_mtu(address: SocketAddr, mtu: usize) -> Option<Self> {
+        let socket = match address {
+            SocketAddr::V4(_) => Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP)).ok()?,
+            SocketAddr::V6(_) => {
+                let s = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP)).ok()?;
+                s.set_only_v6(true).ok()?;
+                s
+            }
+        };
+        socket.set_nonblocking(true).ok()?;
+        socket.bind(&address.into()).ok()?;
+        Some(Self {
+            socket: Arc::new(net::UdpSocket::from_std(std::net::UdpSocket::from(socket)).ok()?),
+            mtu,
+        })
     }
 
-    fn send_to(&mut self, buf: &[u8], target: SocketAddr) -> impl Future<Output = Option<usize>> {
-        async move { self.socket.send_to(buf, target).await.ok() }
+    async fn send_to(&mut self, buf: &[u8], target: SocketAddr) -> Option<usize> {
+        self.socket.send_to(buf, target).await.ok()
     }
 
-    fn recv_from(&mut self, buf: &mut [u8]) -> impl Future<Output = Option<(usize, SocketAddr)>> {
-        async move { self.socket.recv_from(buf).await.ok() }
+    async fn recv_from(&mut self, buf: &mut [u8]) -> Option<(usize, SocketAddr)> {
+        self.socket.recv_from(buf).await.ok()
     }
 
     fn poll_send_to(

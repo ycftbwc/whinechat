@@ -174,7 +174,7 @@ class RustBackedEngine(
         )
     }
 
-    private val directTcp by lazy {
+    private val directTcp: DirectTcpTransport by lazy {
         DirectTcpTransport(
             scope = scope,
             onPeerHello = { peer, host, port ->
