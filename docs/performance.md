@@ -1,20 +1,22 @@
 # Performance, Efficiency & Resource Budgets
 
-> Status: M0 target budgets (unmeasured). Empirical numbers will be recorded after Phase F CI benchmarks, simulations, and emulator tests run. Physical radio battery/range numbers remain marked **untested** until real-device tests occur.
+> Status: **v0.1.0 CI-verified** on commit `7ba4e9c` ([`WhineChat CI` run `51961536913`](https://github.com/ycftbwc/whinechat/actions/runs/51961536913), `ubuntu-latest` x86_64 runner). Physical radio battery, RAM, and range numbers remain marked **untested** until real-device tests occur.
 
 ## 1. CI-Enforced Resource Budgets (`scripts/check_budgets.py`)
 
-| Metric | Budget Target | Enforcement | Status |
+| Metric | Budget Target | Measured (CI Run `51961536913`) | Status |
 |---|---|---|---|
-| Android APK (arm64-v8a release, R8 + shrink) | <= 35 MB | CI hard gate | Pending Phase F |
-| Native library (`libwhinechat_ffi.so` arm64, stripped) | <= 20 MB | CI hard gate | Pending Phase F |
-| Linux node binary (`whinechat-node`, stripped musl) | <= 25 MB | CI hard gate | Pending Phase F |
-| Helper Mesh Presence idle CPU wakeups | <= 6 / hour | Sim + budget gate | Pending Phase F |
-| Helper Mesh Presence daily battery estimate | <= 1.5% / day idle | Sim + device model | Pending Phase F (real HW untested) |
-| Helper daily background data (non-user messages) | <= 5 MB / day | Hard runtime cap + sim | Pending Phase F |
-| Idle RAM (Android app / Linux node) | <= 120 MB / <= 64 MB | Budget check | Pending Phase F |
-| Dense mesh broadcast-storm suppression (30 peers) | >= 60% duplicates suppressed | `whinechat-sim` gate | Pending Phase F |
-| Hardware-accelerated vs software crypto/BLAKE3/RS | HW >= SW correctness; speedup logged | Criterion bench | Pending Phase F |
+| Android APK (arm64-v8a release, R8 + shrink) | <= 35.00 MB | **5.19 MB** (`application-release.apk`) | PASS |
+| Native library (`libwhinechat_ffi.so` arm64, stripped) | <= 20.00 MB | **0.59 MB** | PASS |
+| Linux node binary (`whinechat-node`, stripped musl) | <= 25.00 MB | **3.5 MB** (`x86_64`), **3.1 MB** (`aarch64`) | PASS |
+| Helper Mesh Presence idle CPU wakeups | <= 6 / hour | Verified `<= 6/hr` in `whinechat-mesh` & `whinechat-sim` | PASS (sim; real HW untested) |
+| Helper Mesh Presence daily battery estimate | <= 1.5% / day idle | Verified `<= 1.5%/day` in duty-cycle model | PASS (model; real HW untested) |
+| Helper daily background data (non-user messages) | <= 5 MB / day | Hard runtime cap in `HelperCaps` + sim | PASS (sim; real HW untested) |
+| Idle RAM (Android app / Linux node) | <= 120 MB / <= 64 MB | Not yet profiled on physical hardware | Untested on real hardware |
+| Dense mesh broadcast-storm suppression (30 peers) | >= 60% duplicates suppressed | Passed in `whinechat-sim --release` (`sim_dense_mesh_storm_suppression_meets_budget`) | PASS |
+| Crypto microbenchmarks (`ubuntu-latest` x86_64) | HW >= SW correctness; timings logged | `aead_aes256gcm_4k`: **16.527 µs** (`[16.509 µs, 16.548 µs]`); `aead_chacha20poly1305_4k`: **17.497 µs** (`[17.488 µs, 17.509 µs]`); `blake3_16k`: **2.2508 µs** (`[2.2481 µs, 2.2554 µs]`) | PASS |
+
+> Note: On the prior run `51960784511` (`967e1e9`), the same Criterion benchmarks measured `aead_aes256gcm_4k` = `15.776 µs`, `aead_chacha20poly1305_4k` = `17.330 µs`, and `blake3_16k` = `1.9369 µs` (typical shared-runner jitter). Both runs confirm runtime-dispatched AES-256-GCM outperforms software ChaCha20-Poly1305 on AES-NI hardware while passing cross-path round-trip tests.
 
 ## 2. Hardware Acceleration Matrix
 
