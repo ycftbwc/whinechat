@@ -9,6 +9,7 @@ import com.whinechat.data.WhineChatDatabase
 import com.whinechat.network.RustBackedEngine
 import com.whinechat.network.WhineChatEngine
 import org.koin.android.ext.koin.androidContext
+import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
 import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
@@ -40,9 +41,11 @@ val appModule = module {
 class WhineChatApp : Application() {
     override fun onCreate() {
         super.onCreate()
-        startKoin {
-            androidContext(this@WhineChatApp)
-            modules(appModule)
+        if (GlobalContext.getOrNull() == null) {
+            startKoin {
+                androidContext(this@WhineChatApp)
+                modules(appModule)
+            }
         }
     }
 }

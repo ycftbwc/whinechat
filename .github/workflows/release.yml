@@ -28,18 +28,18 @@ jobs:
       - name: Install cross-compile tooling
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends musl-tools gcc-aarch64-linux-gnu
+          sudo apt-get install -y --no-install-recommends musl-tools python3-pip
+          pip3 install --break-system-packages ziglang
+          cargo install cargo-zigbuild --locked || cargo install cargo-zigbuild
           cargo install cargo-ndk --version 4.1.2 --locked || cargo install cargo-ndk --version 4.1.2
       - name: Fetch OFL fonts
         run: bash scripts/fetch_fonts.sh
       - name: Build Android native libraries and Linux node binaries
-        env:
-          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: aarch64-linux-gnu-gcc
         run: |
           cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o app/network/src/main/jniLibs build --release -p whinechat-ffi
-          cargo run -p uniffi-bindgen -- generate --library app/network/src/main/jniLibs/arm64-v8a/libwhinechat_ffi.so --language kotlin --out-dir app/network/src/main/kotlin || true
-          cargo build --release -p whinechat-node --target x86_64-unknown-linux-musl
-          cargo build --release -p whinechat-node --target aarch64-unknown-linux-musl
+          cargo run -p uniffi-bindgen -- generate --library app/network/src/main/jniLibs/arm64-v8a/libwhinechat_ffi.so --language kotlin --out-dir app/network/src/main/kotlin
+          cargo zigbuild --release -p whinechat-node --target x86_64-unknown-linux-musl
+          cargo zigbuild --release -p whinechat-node --target aarch64-unknown-linux-musl
       - name: Prepare signing keystore if repository secrets exist
         env:
           SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}

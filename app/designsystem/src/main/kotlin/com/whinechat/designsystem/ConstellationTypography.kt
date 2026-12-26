@@ -9,17 +9,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 val BricolageGrotesqueFamily = FontFamily(
-    Font(resId = R.font.bricolage_grotesque, weight = FontWeight.Normal),
-    Font(resId = R.font.bricolage_grotesque, weight = FontWeight.Medium),
-    Font(resId = R.font.bricolage_grotesque, weight = FontWeight.SemiBold),
-    Font(resId = R.font.bricolage_grotesque, weight = FontWeight.Bold),
+    Font(resId = R.font.bricolage_grotesque_semibold, weight = FontWeight.Normal),
+    Font(resId = R.font.bricolage_grotesque_semibold, weight = FontWeight.Medium),
+    Font(resId = R.font.bricolage_grotesque_semibold, weight = FontWeight.SemiBold),
+    Font(resId = R.font.bricolage_grotesque_bold, weight = FontWeight.Bold),
 )
 
 val SourceSans3Family = FontFamily(
-    Font(resId = R.font.source_sans_3, weight = FontWeight.Normal),
-    Font(resId = R.font.source_sans_3, weight = FontWeight.Medium),
-    Font(resId = R.font.source_sans_3, weight = FontWeight.SemiBold),
-    Font(resId = R.font.source_sans_3, weight = FontWeight.Bold),
+    Font(resId = R.font.source_sans_3_regular, weight = FontWeight.Normal),
+    Font(resId = R.font.source_sans_3_regular, weight = FontWeight.Medium),
+    Font(resId = R.font.source_sans_3_semibold, weight = FontWeight.SemiBold),
+    Font(resId = R.font.source_sans_3_semibold, weight = FontWeight.Bold),
     Font(resId = R.font.source_sans_3_italic, weight = FontWeight.Normal, style = FontStyle.Italic),
 )
 

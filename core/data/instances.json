@@ -1,8 +1,1035 @@
 {
   "schema_version": 1,
-  "generated_at": "unverified-pending-phase-f",
+  "generated_at": "2026-12-26T13:38:41Z",
   "release_signer_pubkey_hex": "",
   "signature_hex": "",
-  "note": "Populated and live-verified from official directories by scripts/verify_instances.py in Phase F CI. No unverified domains are hardcoded.",
-  "instances": []
+  "counts": {
+    "mainline_dht": 6,
+    "stun": 30,
+    "bt_tracker": 20,
+    "nostr": 30,
+    "libp2p": 5,
+    "yggdrasil": 25,
+    "mqtt": 2,
+    "ntfy": 6,
+    "tor_bridges": 15,
+    "i2p_reseed": 6
+  },
+  "instances": [
+    {
+      "id": "dht:router.bittorrent.com",
+      "kind": "mainline_dht",
+      "address": "router.bittorrent.com:6881",
+      "operator": "router.bittorrent.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "dht:router.utorrent.com",
+      "kind": "mainline_dht",
+      "address": "router.utorrent.com:6881",
+      "operator": "router.utorrent.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "dht:dht.transmissionbt.com",
+      "kind": "mainline_dht",
+      "address": "dht.transmissionbt.com:6881",
+      "operator": "dht.transmissionbt.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "dht:dht.libtorrent.org",
+      "kind": "mainline_dht",
+      "address": "dht.libtorrent.org:25401",
+      "operator": "dht.libtorrent.org",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "dht:dht.aelitis.com",
+      "kind": "mainline_dht",
+      "address": "dht.aelitis.com:6881",
+      "operator": "dht.aelitis.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "dht:router.silotis.us",
+      "kind": "mainline_dht",
+      "address": "router.silotis.us:6881",
+      "operator": "router.silotis.us",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.syrex.co.za",
+      "kind": "stun",
+      "address": "stun.syrex.co.za:3478",
+      "operator": "stun.syrex.co.za",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.kanojo.de",
+      "kind": "stun",
+      "address": "stun.kanojo.de:3478",
+      "operator": "stun.kanojo.de",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.stratusvideo.com",
+      "kind": "stun",
+      "address": "stun.stratusvideo.com:3478",
+      "operator": "stun.stratusvideo.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.netgsm.com.tr",
+      "kind": "stun",
+      "address": "stun.netgsm.com.tr:3478",
+      "operator": "stun.netgsm.com.tr",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.annatel.net",
+      "kind": "stun",
+      "address": "stun.annatel.net:3478",
+      "operator": "stun.annatel.net",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.openvoip.it",
+      "kind": "stun",
+      "address": "stun.openvoip.it:3478",
+      "operator": "stun.openvoip.it",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.voipcheap.com",
+      "kind": "stun",
+      "address": "stun.voipcheap.com:3478",
+      "operator": "stun.voipcheap.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.liveo.fr",
+      "kind": "stun",
+      "address": "stun.liveo.fr:3478",
+      "operator": "stun.liveo.fr",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.sky.od.ua",
+      "kind": "stun",
+      "address": "stun.sky.od.ua:3478",
+      "operator": "stun.sky.od.ua",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.bridesbay.com",
+      "kind": "stun",
+      "address": "stun.bridesbay.com:3478",
+      "operator": "stun.bridesbay.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.voipinfocenter.com",
+      "kind": "stun",
+      "address": "stun.voipinfocenter.com:3478",
+      "operator": "stun.voipinfocenter.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.waterpolopalermo.it",
+      "kind": "stun",
+      "address": "stun.waterpolopalermo.it:3478",
+      "operator": "stun.waterpolopalermo.it",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.ipfire.org",
+      "kind": "stun",
+      "address": "stun.ipfire.org:3478",
+      "operator": "stun.ipfire.org",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.telviva.com",
+      "kind": "stun",
+      "address": "stun.telviva.com:3478",
+      "operator": "stun.telviva.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.voys.nl",
+      "kind": "stun",
+      "address": "stun.voys.nl:3478",
+      "operator": "stun.voys.nl",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.ttmath.org",
+      "kind": "stun",
+      "address": "stun.ttmath.org:3478",
+      "operator": "stun.ttmath.org",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.radiojar.com",
+      "kind": "stun",
+      "address": "stun.radiojar.com:3478",
+      "operator": "stun.radiojar.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.netappel.com",
+      "kind": "stun",
+      "address": "stun.netappel.com:3478",
+      "operator": "stun.netappel.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.cope.es",
+      "kind": "stun",
+      "address": "stun.cope.es:3478",
+      "operator": "stun.cope.es",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.voipgain.com",
+      "kind": "stun",
+      "address": "stun.voipgain.com:3478",
+      "operator": "stun.voipgain.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.wemag.com",
+      "kind": "stun",
+      "address": "stun.wemag.com:3478",
+      "operator": "stun.wemag.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.teliax.com",
+      "kind": "stun",
+      "address": "stun.teliax.com:3478",
+      "operator": "stun.teliax.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.mixvoip.com",
+      "kind": "stun",
+      "address": "stun.mixvoip.com:3478",
+      "operator": "stun.mixvoip.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.crimeastar.net",
+      "kind": "stun",
+      "address": "stun.crimeastar.net:3478",
+      "operator": "stun.crimeastar.net",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.leonde.org",
+      "kind": "stun",
+      "address": "stun.leonde.org:3478",
+      "operator": "stun.leonde.org",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.siptraffic.com",
+      "kind": "stun",
+      "address": "stun.siptraffic.com:3478",
+      "operator": "stun.siptraffic.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.levigo.de",
+      "kind": "stun",
+      "address": "stun.levigo.de:3478",
+      "operator": "stun.levigo.de",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.peethultra.be",
+      "kind": "stun",
+      "address": "stun.peethultra.be:3478",
+      "operator": "stun.peethultra.be",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.smslisto.com",
+      "kind": "stun",
+      "address": "stun.smslisto.com:3478",
+      "operator": "stun.smslisto.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.nextcloud.com",
+      "kind": "stun",
+      "address": "stun.nextcloud.com:3478",
+      "operator": "stun.nextcloud.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.opentrackr.org:udp:/",
+      "kind": "bt_tracker",
+      "address": "udp://tracker.opentrackr.org:1337/announce",
+      "operator": "tracker.opentrackr.org",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:open.stealth.si:udp:/",
+      "kind": "bt_tracker",
+      "address": "udp://open.stealth.si:80/announce",
+      "operator": "open.stealth.si",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:open.demonii.com:udp:/",
+      "kind": "bt_tracker",
+      "address": "udp://open.demonii.com:1337/announce",
+      "operator": "open.demonii.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:open.tracker.cl:udp:/",
+      "kind": "bt_tracker",
+      "address": "udp://open.tracker.cl:1337/announce",
+      "operator": "open.tracker.cl",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:exodus.desync.com:udp:/",
+      "kind": "bt_tracker",
+      "address": "udp://exodus.desync.com:6969/announce",
+      "operator": "exodus.desync.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.qu.ax:udp:/",
+      "kind": "bt_tracker",
+      "address": "udp://tracker.qu.ax:6969/announce",
+      "operator": "tracker.qu.ax",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.torrent.eu.org:udp:/",
+      "kind": "bt_tracker",
+      "address": "udp://tracker.torrent.eu.org:451/announce",
+      "operator": "tracker.torrent.eu.org",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.theoks.net:udp:/",
+      "kind": "bt_tracker",
+      "address": "udp://tracker.theoks.net:6969/announce",
+      "operator": "tracker.theoks.net",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker-udp.gbitt.info:udp:/",
+      "kind": "bt_tracker",
+      "address": "udp://tracker-udp.gbitt.info:80/announce",
+      "operator": "tracker-udp.gbitt.info",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.corpscorp.online:udp:/",
+      "kind": "bt_tracker",
+      "address": "udp://tracker.corpscorp.online:80/announce",
+      "operator": "tracker.corpscorp.online",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.startwork.cv:udp:/",
+      "kind": "bt_tracker",
+      "address": "udp://tracker.startwork.cv:1337/announce",
+      "operator": "tracker.startwork.cv",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.bittor.pw:udp:/",
+      "kind": "bt_tracker",
+      "address": "udp://tracker.bittor.pw:1337/announce",
+      "operator": "tracker.bittor.pw",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker2.dler.org:udp:/",
+      "kind": "bt_tracker",
+      "address": "udp://tracker2.dler.org:80/announce",
+      "operator": "tracker2.dler.org",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.dler.org:udp:/",
+      "kind": "bt_tracker",
+      "address": "udp://tracker.dler.org:6969/announce",
+      "operator": "tracker.dler.org",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:explodie.org:udp:/",
+      "kind": "bt_tracker",
+      "address": "udp://explodie.org:6969/announce",
+      "operator": "explodie.org",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.dler.com:http:",
+      "kind": "bt_tracker",
+      "address": "http://tracker.dler.com:6969/announce",
+      "operator": "tracker.dler.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:retracker01-msk-virt.corbina.net:udp:/",
+      "kind": "bt_tracker",
+      "address": "udp://retracker01-msk-virt.corbina.net:80/announce",
+      "operator": "retracker01-msk-virt.corbina.net",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.t-rb.org:udp:/",
+      "kind": "bt_tracker",
+      "address": "udp://tracker.t-rb.org:6969/announce",
+      "operator": "tracker.t-rb.org",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.ixuexi.click:udp:/",
+      "kind": "bt_tracker",
+      "address": "udp://tracker.ixuexi.click:6969/announce",
+      "operator": "tracker.ixuexi.click",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.edkj.club:udp:/",
+      "kind": "bt_tracker",
+      "address": "udp://tracker.edkj.club:6969/announce",
+      "operator": "tracker.edkj.club",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:nos.lol",
+      "kind": "nostr",
+      "address": "wss://nos.lol",
+      "operator": "nos.lol",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:relay.primal.net",
+      "kind": "nostr",
+      "address": "wss://relay.primal.net",
+      "operator": "relay.primal.net",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:nostr.wine",
+      "kind": "nostr",
+      "address": "wss://nostr.wine",
+      "operator": "nostr.wine",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:relay.snort.social",
+      "kind": "nostr",
+      "address": "wss://relay.snort.social",
+      "operator": "relay.snort.social",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:nostr.bitcoiner.social",
+      "kind": "nostr",
+      "address": "wss://nostr.bitcoiner.social",
+      "operator": "nostr.bitcoiner.social",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:nostr.mom",
+      "kind": "nostr",
+      "address": "wss://nostr.mom",
+      "operator": "nostr.mom",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:eden.nostr.land",
+      "kind": "nostr",
+      "address": "wss://eden.nostr.land",
+      "operator": "eden.nostr.land",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:purplepag.es",
+      "kind": "nostr",
+      "address": "wss://purplepag.es",
+      "operator": "purplepag.es",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:relay.ditto.pub",
+      "kind": "nostr",
+      "address": "wss://relay.ditto.pub",
+      "operator": "relay.ditto.pub",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:nostr.land",
+      "kind": "nostr",
+      "address": "wss://nostr.land",
+      "operator": "nostr.land",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:relay.momostr.pink",
+      "kind": "nostr",
+      "address": "wss://relay.momostr.pink",
+      "operator": "relay.momostr.pink",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:premium.primal.net",
+      "kind": "nostr",
+      "address": "wss://premium.primal.net",
+      "operator": "premium.primal.net",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:sendit.nosflare.com",
+      "kind": "nostr",
+      "address": "wss://sendit.nosflare.com",
+      "operator": "sendit.nosflare.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:puravida.nostr.land",
+      "kind": "nostr",
+      "address": "wss://puravida.nostr.land",
+      "operator": "puravida.nostr.land",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:yabu.me",
+      "kind": "nostr",
+      "address": "wss://yabu.me",
+      "operator": "yabu.me",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:atlas.nostr.land",
+      "kind": "nostr",
+      "address": "wss://atlas.nostr.land",
+      "operator": "atlas.nostr.land",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:nostr.einundzwanzig.space",
+      "kind": "nostr",
+      "address": "wss://nostr.einundzwanzig.space",
+      "operator": "nostr.einundzwanzig.space",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:relay.noswhere.com",
+      "kind": "nostr",
+      "address": "wss://relay.noswhere.com",
+      "operator": "relay.noswhere.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:nostr-01.yakihonne.com",
+      "kind": "nostr",
+      "address": "wss://nostr-01.yakihonne.com",
+      "operator": "nostr-01.yakihonne.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:relay.orangepill.dev",
+      "kind": "nostr",
+      "address": "wss://relay.orangepill.dev",
+      "operator": "relay.orangepill.dev",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:relay.nostr.net",
+      "kind": "nostr",
+      "address": "wss://relay.nostr.net",
+      "operator": "relay.nostr.net",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:pyramid.fiatjaf.com",
+      "kind": "nostr",
+      "address": "wss://pyramid.fiatjaf.com",
+      "operator": "pyramid.fiatjaf.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:relay.nostrplebs.com",
+      "kind": "nostr",
+      "address": "wss://relay.nostrplebs.com",
+      "operator": "relay.nostrplebs.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:relay.nostr.info",
+      "kind": "nostr",
+      "address": "wss://relay.nostr.info",
+      "operator": "relay.nostr.info",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:relay.divine.video",
+      "kind": "nostr",
+      "address": "wss://relay.divine.video",
+      "operator": "relay.divine.video",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:theforest.nostr1.com",
+      "kind": "nostr",
+      "address": "wss://theforest.nostr1.com",
+      "operator": "theforest.nostr1.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:no.str.cr",
+      "kind": "nostr",
+      "address": "wss://no.str.cr",
+      "operator": "no.str.cr",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:wot.utxo.one",
+      "kind": "nostr",
+      "address": "wss://wot.utxo.one",
+      "operator": "wot.utxo.one",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:relay.fountain.fm",
+      "kind": "nostr",
+      "address": "wss://relay.fountain.fm",
+      "operator": "relay.fountain.fm",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:purplerelay.com",
+      "kind": "nostr",
+      "address": "wss://purplerelay.com",
+      "operator": "purplerelay.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "libp2p:0",
+      "kind": "libp2p",
+      "address": "/dnsaddr/bootstrap.libp2p.io/p2p/QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN",
+      "operator": "ipfs/libp2p",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "libp2p:1",
+      "kind": "libp2p",
+      "address": "/dnsaddr/bootstrap.libp2p.io/p2p/QmQCU2EcMqAqQPR2i9bChDtGNJchTbq5TbXJJ16u19uLTa",
+      "operator": "ipfs/libp2p",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "libp2p:2",
+      "kind": "libp2p",
+      "address": "/dnsaddr/bootstrap.libp2p.io/p2p/QmbLHAnMoJPWSCR5Zhtx6BHJX9KiKNN6tpvbUcqanj75Nb",
+      "operator": "ipfs/libp2p",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "libp2p:3",
+      "kind": "libp2p",
+      "address": "/dnsaddr/bootstrap.libp2p.io/p2p/QmcZf59bWwK5XFi76CZX8cbJ4BhTzzA3gU1ZjYZcYW3dwt",
+      "operator": "ipfs/libp2p",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "libp2p:4",
+      "kind": "libp2p",
+      "address": "/dnsaddr/va1.bootstrap.libp2p.io/p2p/12D3KooWKnDdG3iXw9eTFijk3EWSunZcFi54Zka4wmtqtt6rPxc8",
+      "operator": "ipfs/libp2p",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ygg:ca.us.ygg.informatics.coop",
+      "kind": "yggdrasil",
+      "address": "tls://ca.us.ygg.informatics.coop:443?key=0000000023fc6ffb62afb79448aefb0943df2e4472cf08bd489f5407378300a2",
+      "operator": "ca.us.ygg.informatics.coop",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ygg:ip4.nerdvm.mywire.org",
+      "kind": "yggdrasil",
+      "address": "tcp://ip4.nerdvm.mywire.org:8080?key=00000000c61d731961a290d127cd3fc03a4c5f3f35b9083559d4c81d48d65854",
+      "operator": "ip4.nerdvm.mywire.org",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ygg:us.laerad.top",
+      "kind": "yggdrasil",
+      "address": "tls://us.laerad.top:54001?key=c81bc11f522837d2def65768a2593e30cdfa65de856fa129f1aa18e55ba3a484",
+      "operator": "us.laerad.top",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ygg:mn.us.ygg.triplebit.org",
+      "kind": "yggdrasil",
+      "address": "tcp://mn.us.ygg.triplebit.org:9000",
+      "operator": "mn.us.ygg.triplebit.org",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ygg:mn.us.ygg.triplebit.org",
+      "kind": "yggdrasil",
+      "address": "tls://mn.us.ygg.triplebit.org:993",
+      "operator": "mn.us.ygg.triplebit.org",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ygg:ygg-kcmo.incognet.io",
+      "kind": "yggdrasil",
+      "address": "tcp://ygg-kcmo.incognet.io:8883",
+      "operator": "ygg-kcmo.incognet.io",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ygg:ygg-kcmo.incognet.io",
+      "kind": "yggdrasil",
+      "address": "tls://ygg-kcmo.incognet.io:8884",
+      "operator": "ygg-kcmo.incognet.io",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ygg:mo.us.ygg.triplebit.org",
+      "kind": "yggdrasil",
+      "address": "tcp://mo.us.ygg.triplebit.org:9000",
+      "operator": "mo.us.ygg.triplebit.org",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ygg:mo.us.ygg.triplebit.org",
+      "kind": "yggdrasil",
+      "address": "tls://mo.us.ygg.triplebit.org:993",
+      "operator": "mo.us.ygg.triplebit.org",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ygg:ygg8.mk16.de",
+      "kind": "yggdrasil",
+      "address": "tcp://ygg8.mk16.de:1337?key=0000000b0683e38d8cb3085cfbf217edf0f0b2de76bb5ac7f02a94cd42a3fed9",
+      "operator": "ygg8.mk16.de",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ygg:ygg8.mk16.de",
+      "kind": "yggdrasil",
+      "address": "tls://ygg8.mk16.de:1338?key=0000000b0683e38d8cb3085cfbf217edf0f0b2de76bb5ac7f02a94cd42a3fed9",
+      "operator": "ygg8.mk16.de",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ygg:longseason.1200bps.xyz",
+      "kind": "yggdrasil",
+      "address": "tcp://longseason.1200bps.xyz:13121",
+      "operator": "longseason.1200bps.xyz",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ygg:longseason.1200bps.xyz",
+      "kind": "yggdrasil",
+      "address": "tls://longseason.1200bps.xyz:13122",
+      "operator": "longseason.1200bps.xyz",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ygg:ygg-pa.incognet.io",
+      "kind": "yggdrasil",
+      "address": "tcp://ygg-pa.incognet.io:8883",
+      "operator": "ygg-pa.incognet.io",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ygg:ygg-pa.incognet.io",
+      "kind": "yggdrasil",
+      "address": "tls://ygg-pa.incognet.io:8884",
+      "operator": "ygg-pa.incognet.io",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ygg:ygg-dc.lxak.net",
+      "kind": "yggdrasil",
+      "address": "tcp://ygg-dc.lxak.net:8879",
+      "operator": "ygg-dc.lxak.net",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ygg:ygg4.mk16.de",
+      "kind": "yggdrasil",
+      "address": "tcp://ygg4.mk16.de:1337?key=000000573433e11f23768b078bcdc10b42712a7b131d6d04b82042ffc0c97df0",
+      "operator": "ygg4.mk16.de",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ygg:ygg4.mk16.de",
+      "kind": "yggdrasil",
+      "address": "tls://ygg4.mk16.de:1338?key=000000573433e11f23768b078bcdc10b42712a7b131d6d04b82042ffc0c97df0",
+      "operator": "ygg4.mk16.de",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ygg:23.184.48.86",
+      "kind": "yggdrasil",
+      "address": "tls://23.184.48.86:1443",
+      "operator": "23.184.48.86",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ygg:leo.node.3dt.net",
+      "kind": "yggdrasil",
+      "address": "tcp://leo.node.3dt.net:9002",
+      "operator": "leo.node.3dt.net",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ygg:leo.node.3dt.net",
+      "kind": "yggdrasil",
+      "address": "tls://leo.node.3dt.net:9003",
+      "operator": "leo.node.3dt.net",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ygg:ygg-wa.incognet.io",
+      "kind": "yggdrasil",
+      "address": "tcp://ygg-wa.incognet.io:8883",
+      "operator": "ygg-wa.incognet.io",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ygg:ygg-wa.incognet.io",
+      "kind": "yggdrasil",
+      "address": "tls://ygg-wa.incognet.io:8884",
+      "operator": "ygg-wa.incognet.io",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ygg:scandic.us",
+      "kind": "yggdrasil",
+      "address": "tcp://scandic.us:2011",
+      "operator": "scandic.us",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ygg:scandic.us",
+      "kind": "yggdrasil",
+      "address": "tls://scandic.us:2012",
+      "operator": "scandic.us",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "mqtt:broker.emqx.io",
+      "kind": "mqtt",
+      "address": "tls://broker.emqx.io:8883",
+      "operator": "EMQX",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "mqtt:broker.hivemq.com",
+      "kind": "mqtt",
+      "address": "tls://broker.hivemq.com:8883",
+      "operator": "HiveMQ",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ntfy:ntfy.adminforge.de",
+      "kind": "ntfy",
+      "address": "https://ntfy.adminforge.de",
+      "operator": "ntfy.adminforge.de",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ntfy:ntfy.envs.net",
+      "kind": "ntfy",
+      "address": "https://ntfy.envs.net",
+      "operator": "ntfy.envs.net",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ntfy:ntfy.hostux.net",
+      "kind": "ntfy",
+      "address": "https://ntfy.hostux.net",
+      "operator": "ntfy.hostux.net",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ntfy:ntfy.mzte.de",
+      "kind": "ntfy",
+      "address": "https://ntfy.mzte.de",
+      "operator": "ntfy.mzte.de",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ntfy:ntfy.sh",
+      "kind": "ntfy",
+      "address": "https://ntfy.sh",
+      "operator": "ntfy.sh",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "ntfy:ntfy.tedomum.fr",
+      "kind": "ntfy",
+      "address": "https://ntfy.tedomum.fr",
+      "operator": "ntfy.tedomum.fr",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tor:meek:0",
+      "kind": "tor_meek",
+      "address": "meek_lite 192.0.2.20:80 url=https://1603026938.rsc.cdn77.org front=www.phpmyadmin.net utls=HelloRandomizedALPN",
+      "operator": "tor-tor_pt_mirror",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tor:obfs4:0",
+      "kind": "tor_obfs4",
+      "address": "obfs4 37.218.245.14:38224 D9A82D2F9C2F65A18407B1D2B764F130847F8B5D cert=bjRaMrr1BRiAW8IE9U5z27fQaYgOhX1UCmOpg2pFpoMvo6ZgQMzLsaTzzQNTlm7hNcb+Sg iat-mode=0",
+      "operator": "tor-tor_pt_mirror",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tor:obfs4:1",
+      "kind": "tor_obfs4",
+      "address": "obfs4 209.148.46.65:443 74FAD13168806246602538555B5521A0383A1875 cert=ssH+9rP8dG2NLDN2XuFw63hIO/9MNNinLmxQDpVa+7kTOa9/m+tGWT1SmSYpQ9uTBGa6Hw iat-mode=0",
+      "operator": "tor-tor_pt_mirror",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tor:obfs4:2",
+      "kind": "tor_obfs4",
+      "address": "obfs4 146.57.248.225:22 10A6CD36A537FCE513A322361547444B393989F0 cert=K1gDtDAIcUfeLqbstggjIw2rtgIKqdIhUlHp82XRqNSq/mtAjp1BIC9vHKJ2FAEpGssTPw iat-mode=0",
+      "operator": "tor-tor_pt_mirror",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tor:obfs4:3",
+      "kind": "tor_obfs4",
+      "address": "obfs4 45.145.95.6:27015 C5B7CD6946FF10C5B3E89691A7D3F2C122D2117C cert=TD7PbUO0/0k6xYHMPW3vJxICfkMZNdkRrb63Zhl5j9dW3iRGiCx0A7mPhe5T2EDzQ35+Zw iat-mode=0",
+      "operator": "tor-tor_pt_mirror",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tor:obfs4:4",
+      "kind": "tor_obfs4",
+      "address": "obfs4 51.222.13.177:80 5EDAC3B810E12B01F6FD8050D2FD3E277B289A08 cert=2uplIpLQ0q9+0qMFrK5pkaYRDOe460LL9WHBvatgkuRr/SL31wBOEupaMMJ6koRE6Ld0ew iat-mode=0",
+      "operator": "tor-tor_pt_mirror",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tor:obfs4:5",
+      "kind": "tor_obfs4",
+      "address": "obfs4 212.83.43.95:443 BFE712113A72899AD685764B211FACD30FF52C31 cert=ayq0XzCwhpdysn5o0EyDUbmSOx3X/oTEbzDMvczHOdBJKlvIdHHLJGkZARtT4dcBFArPPg iat-mode=1",
+      "operator": "tor-tor_pt_mirror",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tor:obfs4:6",
+      "kind": "tor_obfs4",
+      "address": "obfs4 212.83.43.74:443 39562501228A4D5E27FCA4C0C81A01EE23AE3EE4 cert=PBwr+S8JTVZo6MPdHnkTwXJPILWADLqfMGoVvhZClMq/Urndyd42BwX9YFJHZnBB3H0XCw iat-mode=1",
+      "operator": "tor-tor_pt_mirror",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tor:snowflake:0",
+      "kind": "tor_snowflake",
+      "address": "snowflake 192.0.2.3:80 2B280B23E1107BB62ABFC40DDCC8824814F80A72 fingerprint=2B280B23E1107BB62ABFC40DDCC8824814F80A72 url=https://1098762253.rsc.cdn77.org/ fronts=app.datapacket.com,www.datapacket.com ice=stun:stun.epygi.com:3478,stun:stun.uls.co.za:3478,stun:stun.voipgate.com:3478,stun:stun.mixvoip.com:3478,stun:stun.telnyx.com:3478,stun:stun.hot-chilli.net:3478,stun:stun.fitauto.ru:3478,stun:stun.m-online.net:3478 utls-imitate=hellorandomizedalpn",
+      "operator": "tor-tor_pt_mirror",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tor:snowflake:1",
+      "kind": "tor_snowflake",
+      "address": "snowflake 192.0.2.4:80 8838024498816A039FCBBAB14E6F40A0843051FA fingerprint=8838024498816A039FCBBAB14E6F40A0843051FA url=https://1098762253.rsc.cdn77.org/ fronts=app.datapacket.com,www.datapacket.com ice=stun:stun.epygi.com:3478,stun:stun.uls.co.za:3478,stun:stun.voipgate.com:3478,stun:stun.mixvoip.com:3478,stun:stun.telnyx.com:3478,stun:stun.hot-chilli.net:3478,stun:stun.fitauto.ru:3478,stun:stun.m-online.net:3478 utls-imitate=hellorandomizedalpn",
+      "operator": "tor-tor_pt_mirror",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tor:webtunnel:0",
+      "kind": "tor_webtunnel",
+      "address": "webtunnel [2001:db8:259c:faa6:24a9:cce0:c60f:4642]:443 23958FC105E58061AFD2DECC61D363F28AB36490 url=https://pod02.oneclickhost.eu/lzcHh4sbo8bOTwkc4IwkSxNS ver=0.0.4",
+      "operator": "tor-tor_pt_mirror",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tor:webtunnel:1",
+      "kind": "tor_webtunnel",
+      "address": "webtunnel [2001:db8:77dc:4180:2d73:7fda:59f4:5284]:443 6F6C8E0069880AC253704507119464CE4BD1BA65 url=https://dev-test.catcat.pictures/Fj7VnJi1mjigUKBb2rJ1TeWJ ver=0.0.4",
+      "operator": "tor-tor_pt_mirror",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tor:dnstt:0",
+      "kind": "tor_dnstt",
+      "address": "dnstt 192.0.2.4:1 A998F319ADB60EE344540EC4B21524CC484F96BE doh=https://dns.google/dns-query pubkey=241169008830694749fe96bb070c4855c5bb5b9c47b3833ed7d88521ba30a43f domain=t.ruhnama.net",
+      "operator": "tor-tor_pt_mirror",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tor:dnstt:1",
+      "kind": "tor_dnstt",
+      "address": "dnstt 192.0.2.4:2 80EEFA4F4875ED2B7B5A86DF2D7588AD32E29F15 doh=https://dns.google/dns-query pubkey=a2fb71077eeaa54a02cda7a90be306af5d299ab21822a8b277d4eacbc9168631 domain=t2.bypasscensorship.org",
+      "operator": "tor-tor_pt_mirror",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tor:dnstt:2",
+      "kind": "tor_dnstt",
+      "address": "dnstt 192.0.2.4:3 74D409BED3E2F881F365543A72C8F079CB84FFEB doh=https://dns.google/dns-query pubkey=c596c458fc3453dc40903ab235f5854a2609831075640c4c5584f76de05b8271 domain=t.arkadag.org",
+      "operator": "tor-tor_pt_mirror",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "i2p:reseed-fr.i2pd.xyz",
+      "kind": "i2p_reseed",
+      "address": "https://reseed-fr.i2pd.xyz/",
+      "operator": "reseed-fr.i2pd.xyz",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "i2p:reseed-pl.i2pd.xyz",
+      "kind": "i2p_reseed",
+      "address": "https://reseed-pl.i2pd.xyz/",
+      "operator": "reseed-pl.i2pd.xyz",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "i2p:reseed2.i2p.net",
+      "kind": "i2p_reseed",
+      "address": "https://reseed2.i2p.net/",
+      "operator": "reseed2.i2p.net",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "i2p:reseed2.i2pgit.org",
+      "kind": "i2p_reseed",
+      "address": "https://reseed2.i2pgit.org/",
+      "operator": "reseed2.i2pgit.org",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "i2p:sto01.i2p-reseed.hosted-by.skhron.eu",
+      "kind": "i2p_reseed",
+      "address": "https://sto01.i2p-reseed.hosted-by.skhron.eu/",
+      "operator": "sto01.i2p-reseed.hosted-by.skhron.eu",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "i2p:waw01.i2p-reseed.hosted-by.skhron.eu",
+      "kind": "i2p_reseed",
+      "address": "https://waw01.i2p-reseed.hosted-by.skhron.eu/",
+      "operator": "waw01.i2p-reseed.hosted-by.skhron.eu",
+      "country": "GLOBAL"
+    }
+  ]
 }

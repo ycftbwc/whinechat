@@ -17,6 +17,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Fetch official directories and live-probe instances
         run: python3 scripts/verify_instances.py --strict
+      - name: Upload verified instance snapshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-instances
+          path: |
+            core/data/instances.json
+            docs/instances.md
       - name: Open PR with refreshed instance list
         env:
           GH_TOKEN: ${{ github.token }}
@@ -31,5 +38,5 @@ jobs:
           git checkout -b "$BRANCH"
           git add core/data/instances.json docs/instances.md
           git commit -m "chore(instances): refresh live-verified public carrier lists"
-          git push -u origin "$BRANCH"
-          gh pr create --title "Refresh public instance lists ($(date -u +%Y-%m-%d))" --body "Automated weekly liveness check from official directories."
+          git push -f -u origin "$BRANCH"
+          gh pr create --title "Refresh public instance lists ($(date -u +%Y-%m-%d))" --body "Automated weekly liveness check from official directories." || echo "NOTE: Enable 'Allow GitHub Actions to create and approve pull requests' in repo Settings -> Actions -> General to auto-open PRs."

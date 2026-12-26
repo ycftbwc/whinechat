@@ -1,3 +1,4 @@
+#![allow(deprecated)]
 //! Core cryptographic primitives for WhineChat.
 //!
 //! All algorithms come from vetted RustCrypto/dalek/BLAKE3 crates with zero
@@ -26,11 +27,9 @@ use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret as X25519Secret};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[allow(deprecated)]
 cpufeatures::new!(cpuid_aes, "aes");
 
 #[cfg(target_arch = "aarch64")]
-#[allow(deprecated)]
 cpufeatures::new!(cpuid_aes, "aes");
 
 pub const CIPHER_AES_256_GCM: u8 = 0x01;
@@ -272,7 +271,7 @@ pub fn pad_envelope(plaintext: &[u8]) -> Vec<u8> {
         .iter()
         .copied()
         .find(|b| *b >= needed)
-        .unwrap_or_else(|| ((needed + 4095) / 4096) * 4096);
+        .unwrap_or_else(|| needed.div_ceil(4096) * 4096);
     let mut out = vec![0u8; target];
     out[..4].copy_from_slice(&(plaintext.len() as u32).to_le_bytes());
     out[4..4 + plaintext.len()].copy_from_slice(plaintext);
