@@ -1,0 +1,53 @@
+# Local prompt/access files (never commit)
+access.md
+TASK.md
+
+# Secrets, keys, keystores, env
+*.jks
+*.keystore
+*.key
+*.pem
+*.p12
+*.pfx
+*.age
+*.gpg
+.env
+.env.*
+local.properties
+google-services.json
+signing.properties
+
+# Android / Gradle build outputs
+build/
+app/build/
+app/*/build/
+.gradle/
+app/.gradle/
+*.apk
+*.aab
+*.ap_
+captures/
+*.hprof
+*.log
+hs_err_pid*
+
+# Rust / native build outputs
+target/
+core/target/
+*.so
+*.a
+*.o
+*.dylib
+*.dll
+app/network/src/main/jniLibs/
+
+# Screenshot / test / research scratch outputs
+.keenable/
+app/application/build/outputs/roborazzi/
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
+.idea/
+*.iml
+.vscode/
