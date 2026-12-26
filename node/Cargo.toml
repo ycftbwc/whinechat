@@ -11,7 +11,7 @@ path = "src/main.rs"
 [dependencies]
 whinechat-crypto.workspace = true
 whinechat-protocol.workspace = true
-whinechat-transport.workspace = true
+whinechat-transport = { workspace = true, features = ["webtransport"] }
 whinechat-mesh.workspace = true
 whinechat-node-core.workspace = true
 clap.workspace = true

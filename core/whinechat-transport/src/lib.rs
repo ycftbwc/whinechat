@@ -1,18 +1,51 @@
 pub mod carriers;
+#[cfg(feature = "embedded-i2p")]
+pub mod embedded_i2p;
+pub mod embedded_libp2p;
+#[cfg(feature = "embedded-tor")]
+pub mod embedded_tor;
 pub mod escalation;
 pub mod libp2p_overlay;
 pub mod pool;
+pub mod reticulum;
 pub mod traits;
 pub mod transports;
+#[cfg(feature = "webrtc")]
+pub mod webrtc_dc;
+#[cfg(feature = "webtransport")]
+pub mod webtransport_bridge;
+
+/// Installs the pure-Rust `ring` CryptoProvider as the process-wide `rustls`
+/// default once so `wtransport` / `arti-client` / `tokio-rustls` never panic.
+pub fn ensure_rustls_ring_provider() {
+    static INIT: std::sync::Once = std::sync::Once::new();
+    INIT.call_once(|| {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+}
 
 pub use carriers::{
     bytes_to_fsk_tones, encode_dns_txt_query, encode_dns_tunnel_labels, encode_mqtt_connect,
     encode_mqtt_publish, reassemble_animated_qr_frames, split_animated_qr_frames, wrap_lora_frame,
     TorBridgeLine, I2P_SAM_HELLO,
 };
+#[cfg(feature = "embedded-i2p")]
+pub use embedded_i2p::{i2p_start_embedded, i2p_status_json, i2p_stop_embedded};
+pub use embedded_libp2p::{
+    libp2p_poll_events, libp2p_publish, libp2p_start, libp2p_status_json, libp2p_stop,
+};
+#[cfg(feature = "embedded-tor")]
+pub use embedded_tor::{
+    tor_http_request_blocking, tor_start_embedded, tor_status_json, tor_stop_embedded,
+};
 pub use escalation::{classify_blocking, BlockingClass, EscalationController, FailureSignals};
 pub use libp2p_overlay::{build_overlay_swarm, OverlayConfig, WhineChatBehaviour, WhineChatBehaviourEvent};
 pub use pool::{InstancePool, PublicInstance};
+pub use reticulum::{
+    decode_reticulum_packet, encode_reticulum_packet, hdlc_decode, hdlc_encode,
+    reticulum_destination_hash, reticulum_poll_json, reticulum_send, reticulum_start,
+    reticulum_status_json, reticulum_stop,
+};
 pub use traits::{
     CostEstimate, FingerprintRisk, Transport, TransportError, TransportFrame, TransportHealth,
     TransportId,
@@ -21,6 +54,13 @@ pub use transports::{
     build_stun_binding_request, encode_dht_ping, parse_stun_xor_mapped_v4, probe_stun_server,
     LoopbackTransport, NostrCarrierEvent, RadioBridgeConfig,
 };
+#[cfg(feature = "webrtc")]
+pub use webrtc_dc::{
+    webrtc_accept_answer, webrtc_accept_offer, webrtc_close, webrtc_create_offer,
+    webrtc_poll_messages_json, webrtc_send_text, webrtc_status_json,
+};
+#[cfg(feature = "webtransport")]
+pub use webtransport_bridge::{send_webtransport_rpc, start_webtransport_server};
 
 #[cfg(test)]
 mod tests {

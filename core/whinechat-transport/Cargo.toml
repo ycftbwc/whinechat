@@ -4,6 +4,13 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = []
+embedded-tor = ["dep:arti-client", "dep:tor-rtcompat"]
+embedded-i2p = ["dep:emissary-core", "dep:emissary-util"]
+webrtc = ["dep:str0m"]
+webtransport = ["dep:wtransport"]
+
 [dependencies]
 whinechat-crypto.workspace = true
 whinechat-protocol.workspace = true
@@ -27,3 +34,10 @@ url.workspace = true
 socket2.workspace = true
 mdns-sd.workspace = true
 tracing.workspace = true
+sha2.workspace = true
+arti-client = { workspace = true, optional = true }
+tor-rtcompat = { workspace = true, optional = true }
+emissary-core = { workspace = true, optional = true }
+emissary-util = { workspace = true, optional = true }
+str0m = { workspace = true, optional = true }
+wtransport = { workspace = true, optional = true }

@@ -53,7 +53,11 @@ interface WhineChatEngine {
 
     suspend fun start()
     suspend fun configureIdentity(seedHex: String, profile: IdentityProfile, publicTags: List<String>)
+    suspend fun setRestrictedTags(friendsOnlyTags: List<String>) = Unit
     suspend fun subscribeGroupTopic(groupId: String, groupKeyHex: String)
+    suspend fun createMlsGroup(groupId: String, memberPubKeys: List<String>): Boolean = false
+    suspend fun removeMlsMemberAndRotate(groupId: String, leafIndex: Int): Boolean = false
+    suspend fun startWebRtcSession(peerKeyHex: String): Boolean = false
     suspend fun registerPeerContact(
         peerKeyHex: String,
         x25519PubHex: String,

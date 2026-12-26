@@ -1,12 +1,18 @@
 pub mod erasure;
 pub mod group;
 pub mod mailbox;
+pub mod mls;
 pub mod outbox;
 pub mod ratchet;
 
 pub use erasure::{decode_shards, encode_shards, scalar_xor_encode, scalar_xor_recover_one, ErasureError, ShardSet};
 pub use group::{GroupCryptoState, GroupMessage};
 pub use mailbox::{DeliveryAck, MailboxCluster, StoredShard};
+pub use mls::{
+    mls_add_member, mls_create_group, mls_encrypt_application, mls_generate_key_package,
+    mls_join_from_welcome, mls_process_message, mls_remove_member, select_winning_commit,
+    MlsAddResult, MlsCommitResult, MlsProcessedMessage,
+};
 pub use outbox::{DeliveryState, OutboxEntry, OutboxError, PersistentOutbox};
 pub use ratchet::{open_sender_envelope, seal_sender_envelope, DoubleRatchetSession, RatchetError, RatchetHeader, RatchetMessage};
 

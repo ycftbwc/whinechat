@@ -25,9 +25,10 @@ Every non-trivial technical choice is recorded here with context, rationale, and
 - **Context:** Every screen and state must be rendered in light, dark, small phone (`360x640`), 200% font scale, and RTL inside CI without an emulator GPU.
 - **Decision:** Adopt Roborazzi JVM screenshot tests running on Robolectric native graphics, uploading PNG artifacts for visual inspection.
 
-## ADR-006: Audited-primitive Double Ratchet + Sender-Key/TreeKEM-aligned Groups
-- **Context:** `openmls 0.10.0` requires MSRV `1.94.0` and pulls large transitive dependencies that risk Android NDK/musl size and compile budgets.
-- **Decision:** Implement Double Ratchet (1:1) and epoch-rekeyed Sender-Key/pairwise-distributed group encryption strictly over audited RustCrypto/dalek primitives (`x25519-dalek 2.0.1`, `ed25519-dalek 2.2.0`, `hkdf 0.12.4`, `hmac 0.12.1`, runtime `aes-gcm`/`chacha20poly1305`). Document the exact gap vs RFC 9420 TreeKEM (no sub-linear O(log N) group commit scaling for huge groups; target group size <= 100 members). Re-evaluate `openmls` once CI toolchain headroom is measured.
+## ADR-006: Real RFC 9420 MLS (`openmls 0.10.0`) with Serverless Commit Tie-Breaking
+- **Context:** Earlier milestones used epoch-rekeyed symmetric group keys to avoid `openmls` integration work. However, the Android `arm64-v8a` APK was only 8.49 MB — leaving plenty of headroom for true RFC 9420 TreeKEM O(log N) forward secrecy and post-compromise security.
+- **Decision:** Embed `openmls 0.10.0` + `openmls_rust_crypto 0.7.0` + `openmls_basic_credential 0.7.0` in `core/whinechat-chat/src/mls.rs` using `Ciphersuite::MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519` and embedded ratchet-tree extension (`use_ratchet_tree_extension(true)`). Resolve partitioned P2P concurrent commits deterministically with `select_winning_commit(epoch, a, b)` using lexicographical `BLAKE3(epoch_be || commit)`. Keep epoch-rekeyed symmetric group keys solely as a seamless fallback for groups joined via static offline invite links before exchanging MLS `KeyPackage`s.
+- **Tradeoff:** Adds ~1–2 MB to native libs and requires exchanging MLS `KeyPackage`s via presence/LAN hello.
 
 ## ADR-007: Pure-Rust MQTT 3.1.1 & RFC 8484 DoH / RFC 7858 DoT clients
 - **Context:** Heavy resolver/MQTT crates introduce duplicate TLS versions (`rustls` 0.21 vs 0.23) and bloat APK size.
@@ -57,6 +58,7 @@ Every non-trivial technical choice is recorded here with context, rationale, and
 - **Context:** Matches Phase F deliverable specification cleanly.
 - **Decision:** Keep `/app` as the standalone Gradle root (so Android Studio/Gradle doesn't scan Rust artifacts), root `Cargo.toml` covering `/core/*` and `/node`, and shared scripts/workflows at top level.
 
-## ADR-014: Optional `arti-client` and `openmls` deferred from default Android `.so`
-- **Context:** Embedding Tor (`arti-client 0.49.0`) directly inside `libwhinechat_ffi.so` adds ~10–15 MB per ABI and requires MSRV 1.92+.
-- **Decision:** Ship Tor pluggable-transport config management, bridge gossip, and SOCKS5 routing (works with Orbot / external Tor daemon / Linux `tor` package) in the default binary, and keep an optional Cargo feature (`embedded-tor`) documented honestly in `ARCHITECTURE.md` and `docs/status-report.md`.
+## ADR-014: Embedded Pure-Rust Overlay & Privacy Transports (`v0.5.0`)
+- **Context:** Users requested embedding every lightweight pure-Rust transport directly in the app instead of requiring external apps like Orbot or I2Pd, keeping builds pure-Rust/`ring` (zero OpenSSL or `aws-lc-rs`).
+- **Decision:** Enable `libp2p 0.57.1` (always-on on Wi-Fi/background), `str0m 0.26.0` WebRTC (`rust-crypto`), `wtransport 0.7.2` HTTP/3 (`ring`), `arti-client 0.49.0` embedded Tor (`rustls` + `static-sqlite`, on-demand at Stage 4 / Max protection / Tor mode), `emissary-core 0.4.0` embedded I2P (on-demand), and pure-Rust Reticulum HDLC/UDP inside `core/whinechat-transport` (gated by Cargo features and enabled in `whinechat-ffi`; `webtransport` enabled in `whinechat-node`). Bump `rusqlite` from `0.34.0` to `0.38.0` to unify with `tor-dirmgr 0.49.0`.
+- **Tradeoff:** Larger native libraries and higher RAM/battery *only* when on-demand Tor/I2P routers are activated; default idle Helper mode remains lightweight.

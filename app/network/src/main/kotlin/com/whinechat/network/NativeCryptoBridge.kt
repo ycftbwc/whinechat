@@ -72,6 +72,14 @@ object NativeCryptoBridge {
         ffiClass?.getMethod("hardwareAesEnabled")?.invoke(null) as? Boolean
     }.getOrNull() ?: false
 
+    fun generateIdentitySummary(): String = runCatching {
+        ffiClass?.getMethod("generateIdentitySummary")?.invoke(null)?.toString()
+    }.getOrNull().orEmpty()
+
+    fun normalizeTagCore(raw: String): String = runCatching {
+        ffiClass?.getMethod("normalizeTagCore", String::class.java)?.invoke(null, raw) as? String
+    }.getOrNull() ?: raw.trim().lowercase()
+
     fun deriveIdentityFromSeed(seedHex: String): DerivedNativeIdentity? {
         val cls = ffiClass ?: return null
         return runCatching {
@@ -761,6 +769,262 @@ object NativeCryptoBridge {
         return runCatching {
             (cls.getMethod("poolPruneDead", Int::class.javaPrimitiveType).invoke(null, maxFailures) as Number).toInt()
         }.getOrDefault(0)
+    }
+
+    // ---- v0.5.0: RFC 9420 MLS (openmls) ----
+    fun mlsGenerateKeyPackage(seedHex: String, displayName: String): String {
+        val cls = ffiClass ?: return ""
+        return runCatching {
+            cls.getMethod("mlsGenerateKeyPackage", String::class.java, String::class.java)
+                .invoke(null, seedHex, displayName) as? String ?: ""
+        }.getOrDefault("")
+    }
+
+    fun mlsCreateGroup(seedHex: String, displayName: String, groupId: String): Long {
+        val cls = ffiClass ?: return -1L
+        return runCatching {
+            (cls.getMethod("mlsCreateGroup", String::class.java, String::class.java, String::class.java)
+                .invoke(null, seedHex, displayName, groupId) as Number).toLong()
+        }.getOrDefault(-1L)
+    }
+
+    fun mlsAddMember(seedHex: String, groupId: String, memberKeyPackageB64: String): String {
+        val cls = ffiClass ?: return """{"ok":false,"error":"native_unavailable"}"""
+        return runCatching {
+            cls.getMethod("mlsAddMember", String::class.java, String::class.java, String::class.java)
+                .invoke(null, seedHex, groupId, memberKeyPackageB64) as? String ?: """{"ok":false}"""
+        }.getOrDefault("""{"ok":false}""")
+    }
+
+    fun mlsJoinWelcome(seedHex: String, groupId: String, welcomeB64: String): Long {
+        val cls = ffiClass ?: return -1L
+        return runCatching {
+            (cls.getMethod("mlsJoinWelcome", String::class.java, String::class.java, String::class.java)
+                .invoke(null, seedHex, groupId, welcomeB64) as Number).toLong()
+        }.getOrDefault(-1L)
+    }
+
+    fun mlsRemoveMember(seedHex: String, groupId: String, memberLeafIndex: Int): String {
+        val cls = ffiClass ?: return """{"ok":false,"error":"native_unavailable"}"""
+        return runCatching {
+            cls.getMethod("mlsRemoveMember", String::class.java, String::class.java, Int::class.javaPrimitiveType)
+                .invoke(null, seedHex, groupId, memberLeafIndex) as? String ?: """{"ok":false}"""
+        }.getOrDefault("""{"ok":false}""")
+    }
+
+    fun mlsEncryptMessage(seedHex: String, groupId: String, plaintext: String): String {
+        val cls = ffiClass ?: return ""
+        return runCatching {
+            cls.getMethod("mlsEncryptMessage", String::class.java, String::class.java, String::class.java)
+                .invoke(null, seedHex, groupId, plaintext) as? String ?: ""
+        }.getOrDefault("")
+    }
+
+    fun mlsProcessMessage(seedHex: String, groupId: String, messageB64: String): String {
+        val cls = ffiClass ?: return """{"ok":false}"""
+        return runCatching {
+            cls.getMethod("mlsProcessMessage", String::class.java, String::class.java, String::class.java)
+                .invoke(null, seedHex, groupId, messageB64) as? String ?: """{"ok":false}"""
+        }.getOrDefault("""{"ok":false}""")
+    }
+
+    fun mlsSelectWinningCommit(epoch: Long, commitAB64: String, commitBB64: String): Boolean {
+        val cls = ffiClass ?: return true
+        return runCatching {
+            cls.getMethod("mlsSelectWinningCommit", Long::class.javaPrimitiveType, String::class.java, String::class.java)
+                .invoke(null, epoch, commitAB64, commitBB64) as? Boolean ?: true
+        }.getOrDefault(true)
+    }
+
+    // ---- v0.5.0: Embedded libp2p ----
+    fun libp2pStart(listenPort: Int, dhtServerMode: Boolean, bootstrapJson: String): String {
+        val cls = ffiClass ?: return ""
+        return runCatching {
+            cls.getMethod("libp2pStart", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, String::class.java)
+                .invoke(null, listenPort, dhtServerMode, bootstrapJson) as? String ?: ""
+        }.getOrDefault("")
+    }
+
+    fun libp2pStop() {
+        val cls = ffiClass ?: return
+        runCatching { cls.getMethod("libp2pStop").invoke(null) }
+    }
+
+    fun libp2pPublish(topic: String, payload: String): Boolean {
+        val cls = ffiClass ?: return false
+        return runCatching {
+            cls.getMethod("libp2pPublish", String::class.java, String::class.java)
+                .invoke(null, topic, payload) as? Boolean ?: false
+        }.getOrDefault(false)
+    }
+
+    fun libp2pPollEvents(): String {
+        val cls = ffiClass ?: return "[]"
+        return runCatching {
+            cls.getMethod("libp2pPollEvents").invoke(null) as? String ?: "[]"
+        }.getOrDefault("[]")
+    }
+
+    fun libp2pStatusJson(): String {
+        val cls = ffiClass ?: return """{"running":false}"""
+        return runCatching {
+            cls.getMethod("libp2pStatusJson").invoke(null) as? String ?: """{"running":false}"""
+        }.getOrDefault("""{"running":false}""")
+    }
+
+    // ---- v0.5.0: Embedded Tor (arti-client) ----
+    fun torStartEmbedded(dataDir: String): String {
+        val cls = ffiClass ?: return """{"status":"unavailable","ready":false}"""
+        return runCatching {
+            cls.getMethod("torStartEmbedded", String::class.java)
+                .invoke(null, dataDir) as? String ?: """{"status":"error","ready":false}"""
+        }.getOrDefault("""{"status":"error","ready":false}""")
+    }
+
+    fun torStopEmbedded() {
+        val cls = ffiClass ?: return
+        runCatching { cls.getMethod("torStopEmbedded").invoke(null) }
+    }
+
+    fun torStatusJson(): String {
+        val cls = ffiClass ?: return """{"status":"stopped","ready":false,"progress_pct":0}"""
+        return runCatching {
+            cls.getMethod("torStatusJson").invoke(null) as? String ?: """{"status":"stopped","ready":false,"progress_pct":0}"""
+        }.getOrDefault("""{"status":"stopped","ready":false,"progress_pct":0}""")
+    }
+
+    fun torHttpPostBlocking(url: String, body: String, contentType: String = "text/plain; charset=utf-8"): String {
+        val cls = ffiClass ?: return ""
+        return runCatching {
+            cls.getMethod("torHttpPostBlocking", String::class.java, String::class.java, String::class.java)
+                .invoke(null, url, body, contentType) as? String ?: ""
+        }.getOrDefault("")
+    }
+
+    fun torHttpGetBlocking(url: String): String {
+        val cls = ffiClass ?: return ""
+        return runCatching {
+            cls.getMethod("torHttpGetBlocking", String::class.java)
+                .invoke(null, url) as? String ?: ""
+        }.getOrDefault("")
+    }
+
+    // ---- v0.5.0: Embedded WebRTC (str0m) ----
+    fun webrtcCreateOffer(peerId: String, advertisedIp: String = ""): String {
+        val cls = ffiClass ?: return ""
+        return runCatching {
+            cls.getMethod("webrtcCreateOffer", String::class.java, String::class.java)
+                .invoke(null, peerId, advertisedIp) as? String ?: ""
+        }.getOrDefault("")
+    }
+
+    fun webrtcAcceptOffer(peerId: String, offerSdp: String, advertisedIp: String = ""): String {
+        val cls = ffiClass ?: return ""
+        return runCatching {
+            cls.getMethod("webrtcAcceptOffer", String::class.java, String::class.java, String::class.java)
+                .invoke(null, peerId, offerSdp, advertisedIp) as? String ?: ""
+        }.getOrDefault("")
+    }
+
+    fun webrtcAcceptAnswer(peerId: String, answerSdp: String): Boolean {
+        val cls = ffiClass ?: return false
+        return runCatching {
+            cls.getMethod("webrtcAcceptAnswer", String::class.java, String::class.java)
+                .invoke(null, peerId, answerSdp) as? Boolean ?: false
+        }.getOrDefault(false)
+    }
+
+    fun webrtcSendText(peerId: String, payload: String): Boolean {
+        val cls = ffiClass ?: return false
+        return runCatching {
+            cls.getMethod("webrtcSendText", String::class.java, String::class.java)
+                .invoke(null, peerId, payload) as? Boolean ?: false
+        }.getOrDefault(false)
+    }
+
+    fun webrtcPollMessagesJson(): String {
+        val cls = ffiClass ?: return "[]"
+        return runCatching {
+            cls.getMethod("webrtcPollMessagesJson").invoke(null) as? String ?: "[]"
+        }.getOrDefault("[]")
+    }
+
+    fun webrtcStatusJson(): String {
+        val cls = ffiClass ?: return """{"active_sessions":0,"open_channels":0}"""
+        return runCatching {
+            cls.getMethod("webrtcStatusJson").invoke(null) as? String ?: """{"active_sessions":0,"open_channels":0}"""
+        }.getOrDefault("""{"active_sessions":0,"open_channels":0}""")
+    }
+
+    fun webrtcClose(peerId: String) {
+        val cls = ffiClass ?: return
+        runCatching { cls.getMethod("webrtcClose", String::class.java).invoke(null, peerId) }
+    }
+
+    // ---- v0.5.0: WebTransport HTTP/3 (wtransport) ----
+    fun webtransportRpcBlocking(url: String, requestJson: String): String {
+        val cls = ffiClass ?: return ""
+        return runCatching {
+            cls.getMethod("webtransportRpcBlocking", String::class.java, String::class.java)
+                .invoke(null, url, requestJson) as? String ?: ""
+        }.getOrDefault("")
+    }
+
+    // ---- v0.5.0: Embedded I2P (emissary) ----
+    fun i2pStartEmbedded(dataDir: String): String {
+        val cls = ffiClass ?: return """{"status":"unavailable","running":false}"""
+        return runCatching {
+            cls.getMethod("i2pStartEmbedded", String::class.java)
+                .invoke(null, dataDir) as? String ?: """{"status":"error","running":false}"""
+        }.getOrDefault("""{"status":"error","running":false}""")
+    }
+
+    fun i2pStopEmbedded() {
+        val cls = ffiClass ?: return
+        runCatching { cls.getMethod("i2pStopEmbedded").invoke(null) }
+    }
+
+    fun i2pStatusJson(): String {
+        val cls = ffiClass ?: return """{"status":"stopped","running":false}"""
+        return runCatching {
+            cls.getMethod("i2pStatusJson").invoke(null) as? String ?: """{"status":"stopped","running":false}"""
+        }.getOrDefault("""{"status":"stopped","running":false}""")
+    }
+
+    // ---- v0.5.0: Pure-Rust Reticulum ----
+    fun reticulumStart(udpPort: Int, tcpPeersJson: String = "[]"): String {
+        val cls = ffiClass ?: return ""
+        return runCatching {
+            cls.getMethod("reticulumStart", Int::class.javaPrimitiveType, String::class.java)
+                .invoke(null, udpPort, tcpPeersJson) as? String ?: ""
+        }.getOrDefault("")
+    }
+
+    fun reticulumStop() {
+        val cls = ffiClass ?: return
+        runCatching { cls.getMethod("reticulumStop").invoke(null) }
+    }
+
+    fun reticulumSendHex(destHex: String, payloadHex: String, targetAddr: String = ""): Boolean {
+        val cls = ffiClass ?: return false
+        return runCatching {
+            cls.getMethod("reticulumSendHex", String::class.java, String::class.java, String::class.java)
+                .invoke(null, destHex, payloadHex, targetAddr) as? Boolean ?: false
+        }.getOrDefault(false)
+    }
+
+    fun reticulumPollJson(): String {
+        val cls = ffiClass ?: return "[]"
+        return runCatching {
+            cls.getMethod("reticulumPollJson").invoke(null) as? String ?: "[]"
+        }.getOrDefault("[]")
+    }
+
+    fun reticulumStatusJson(): String {
+        val cls = ffiClass ?: return """{"running":false}"""
+        return runCatching {
+            cls.getMethod("reticulumStatusJson").invoke(null) as? String ?: """{"running":false}"""
+        }.getOrDefault("""{"running":false}""")
     }
 
     private fun hexToBytes(hex: String): ByteArray? {

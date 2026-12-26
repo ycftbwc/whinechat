@@ -40,7 +40,12 @@
 | `geohash` | `0.13.2` | MIT OR Apache-2.0 |
 | `rustls` / `tokio-rustls` / `webpki-roots` | `0.23.49` / `0.26.6` / `1.0.12` | Apache-2.0 OR ISC OR MIT |
 | `mdns-sd` / `igd-next` | `0.23.1` / `0.18.0` | Apache-2.0 OR MIT / MIT |
-| `rusqlite` | `0.34.0` | MIT |
+| `rusqlite` | `0.38.0` | MIT |
+| `openmls` / `openmls_rust_crypto` / `openmls_basic_credential` / `tls_codec` | `0.10.0` / `0.7.0` / `0.7.0` / `0.5` | MIT |
+| `arti-client` / `tor-rtcompat` (embedded Tor) | `0.49.0` | MIT OR Apache-2.0 |
+| `str0m` (embedded WebRTC, `rust-crypto`) | `0.26.0` | MIT OR Apache-2.0 |
+| `wtransport` (WebTransport HTTP/3, `ring`) | `0.7.2` | MIT OR Apache-2.0 |
+| `emissary-core` / `emissary-util` (embedded I2P) | `0.4.0` | MIT |
 | `k256` / `base32` / `qrcode` | `0.13.4` / `0.5.1` / `0.14.1` | Apache-2.0 OR MIT / MIT OR Apache-2.0 / MIT OR Apache-2.0 |
 | `clap` / `tracing` / `thiserror` / `anyhow` | `4.6.10` / `0.1.45` / `2.0.24` / `1.0.105` | MIT OR Apache-2.0 |
 | `criterion` (bench only) | `0.5.1` | Apache-2.0 OR MIT |

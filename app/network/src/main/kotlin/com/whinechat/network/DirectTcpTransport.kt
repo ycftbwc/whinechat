@@ -37,6 +37,9 @@ class DirectTcpTransport(
     private val onIncomingEnvelope: (envelopeJson: String, remoteHost: String) -> Unit,
     private val onDeliveryAck: (messageId: String) -> Unit,
     private val onStatusChanged: (working: Boolean, listenAddr: String, note: String) -> Unit,
+    private val localNegentropyItemsProvider: () -> String = { "[]" },
+    private val onNegentropyDelta: (host: String, port: Int, haveIds: List<String>, needIds: List<String>) -> Unit = { _, _, _, _ -> },
+    private val onPeerMlsKeyPackage: (peerPubHex: String, kpB64: String) -> Unit = { _, _ -> },
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private var serverSocket: ServerSocket? = null
@@ -117,7 +120,24 @@ class DirectTcpTransport(
                         lastSeenEpochSec = System.currentTimeMillis() / 1000L,
                     )
                     // Encode x25519 in coarse hint via live callback so engine caches it.
+                    val mlsKp = obj["mlsKp"]?.jsonPrimitive?.content.orEmpty()
+                    if (mlsKp.isNotBlank()) onPeerMlsKeyPackage(pub, mlsKp)
                     onPeerHello(peer.copy(geohashCell = xPub), remoteHost, port)
+                }
+
+                "neg_init" -> {
+                    val queryHex = obj["q"]?.jsonPrimitive?.content.orEmpty()
+                    val itemsJson = localNegentropyItemsProvider()
+                    val replyHex = NativeCryptoBridge.negentropyRespondHex(itemsJson, queryHex)
+                    runCatching {
+                        val out = PrintWriter(s.getOutputStream(), true)
+                        out.println(
+                            buildJsonObject {
+                                put("type", "neg_reply")
+                                put("r", replyHex)
+                            }.toString(),
+                        )
+                    }
                 }
 
                 "msg" -> {
@@ -302,6 +322,29 @@ class DirectTcpTransport(
         }.getOrDefault(false)
     }
 
+    suspend fun reconcileNegentropy(host: String, port: Int): Boolean = withContext(Dispatchers.IO) {
+        val localItems = localNegentropyItemsProvider()
+        val initHex = NativeCryptoBridge.negentropyInitiateHex(localItems)
+        if (initHex.isBlank()) return@withContext false
+        val req = buildJsonObject {
+            put("type", "neg_init")
+            put("q", initHex)
+        }.toString()
+        val resp = rpcNode(host, port, req) ?: return@withContext false
+        runCatching {
+            val replyHex = json.parseToJsonElement(resp).jsonObject["r"]?.jsonPrimitive?.content.orEmpty()
+            if (replyHex.isBlank()) return@runCatching false
+            val deltaJson = NativeCryptoBridge.negentropyReconcileIdsJson(localItems, replyHex)
+            val deltaObj = json.parseToJsonElement(deltaJson).jsonObject
+            val have = deltaObj["have"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content }.orEmpty()
+            val need = deltaObj["need"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content }.orEmpty()
+            if (have.isNotEmpty() || need.isNotEmpty()) {
+                onNegentropyDelta(host, port, have, need)
+            }
+            true
+        }.getOrDefault(false)
+    }
+
     suspend fun sendHello(
         host: String,
         port: Int,
@@ -310,6 +353,7 @@ class DirectTcpTransport(
         displayName: String,
         shortFingerprint: String,
         publicTags: List<String>,
+        mlsKeyPackageB64: String = "",
     ): Boolean = withContext(Dispatchers.IO) {
         val frame = buildJsonObject {
             put("type", "hello")
@@ -319,6 +363,7 @@ class DirectTcpTransport(
             put("fp", shortFingerprint)
             put("port", listeningPort.takeIf { it > 0 } ?: 4001)
             put("tags", buildJsonArray { publicTags.take(12).forEach { add(it) } })
+            if (mlsKeyPackageB64.isNotBlank()) put("mlsKp", mlsKeyPackageB64)
         }.toString()
         sendLine(host, port, frame)
     }

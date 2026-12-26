@@ -1,0 +1,265 @@
+//! Embedded `libp2p 0.57.1` overlay manager for Android & desktop callers.
+//! Runs TCP, QUIC, WebSocket, Noise, Yamux, Identify, Ping, Kademlia DHT,
+//! Gossipsub, Circuit Relay v2, AutoNAT, DCUtR, and mDNS inside a shared
+//! background Tokio runtime.
+
+use crate::libp2p_overlay::{build_overlay_swarm, OverlayConfig, WhineChatBehaviourEvent};
+use futures::StreamExt;
+use libp2p::gossipsub::IdentTopic;
+use libp2p::swarm::SwarmEvent;
+use libp2p::Multiaddr;
+use parking_lot::Mutex;
+use std::collections::{HashSet, VecDeque};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+use tokio::sync::mpsc;
+
+const DEFAULT_MESH_TOPIC: &str = "whinechat/v1/mesh";
+const MAX_EVENT_QUEUE: usize = 256;
+
+enum SwarmCmd {
+    Publish { topic: String, payload: String },
+    Stop,
+}
+
+#[derive(Default)]
+struct Libp2pState {
+    running: bool,
+    peer_id: String,
+    connected_peers: HashSet<String>,
+    autonat_status: String,
+    listen_addrs: Vec<String>,
+    events: VecDeque<String>,
+    cmd_tx: Option<mpsc::UnboundedSender<SwarmCmd>>,
+}
+
+fn state() -> &'static Arc<Mutex<Libp2pState>> {
+    static STATE: OnceLock<Arc<Mutex<Libp2pState>>> = OnceLock::new();
+    STATE.get_or_init(|| {
+        Arc::new(Mutex::new(Libp2pState {
+            autonat_status: "unknown".to_string(),
+            ..Default::default()
+        }))
+    })
+}
+
+fn shared_rt() -> &'static tokio::runtime::Runtime {
+    static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RT.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .thread_name("wc-libp2p")
+            .build()
+            .expect("libp2p tokio runtime")
+    })
+}
+
+fn push_event(st: &Arc<Mutex<Libp2pState>>, item: String) {
+    let mut g = st.lock();
+    if g.events.len() >= MAX_EVENT_QUEUE {
+        g.events.pop_front();
+    }
+    g.events.push_back(item);
+}
+
+/// Starts the embedded libp2p overlay swarm on `listen_port` (`0` = ephemeral),
+/// subscribes to `whinechat/v1/mesh`, and dials any valid `bootstrap_addrs`.
+pub fn libp2p_start(
+    listen_port: u16,
+    dht_server_mode: bool,
+    bootstrap_addrs: Vec<String>,
+) -> Result<String, String> {
+    let st = Arc::clone(state());
+    {
+        let g = st.lock();
+        if g.running && !g.peer_id.is_empty() {
+            return Ok(g.peer_id.clone());
+        }
+    }
+
+    let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<Result<String, String>>(1);
+    let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<SwarmCmd>();
+    let st_task = Arc::clone(&st);
+
+    shared_rt().spawn(async move {
+        let cfg = OverlayConfig {
+            agent_version: format!("whinechat-android/{}", env!("CARGO_PKG_VERSION")),
+            idle_timeout_sec: 45,
+            dht_server_mode,
+        };
+        let mut swarm = match build_overlay_swarm(&cfg).await {
+            Ok(s) => s,
+            Err(e) => {
+                let _ = ready_tx.send(Err(e));
+                return;
+            }
+        };
+
+        let peer_id = swarm.local_peer_id().to_string();
+        let tcp_addr: Multiaddr = format!("/ip4/0.0.0.0/tcp/{listen_port}")
+            .parse()
+            .expect("valid tcp multiaddr");
+        let quic_addr: Multiaddr = format!("/ip4/0.0.0.0/udp/{listen_port}/quic-v1")
+            .parse()
+            .expect("valid quic multiaddr");
+        let _ = swarm.listen_on(tcp_addr);
+        let _ = swarm.listen_on(quic_addr);
+
+        let default_topic = IdentTopic::new(DEFAULT_MESH_TOPIC);
+        let _ = swarm.behaviour_mut().gossipsub.subscribe(&default_topic);
+
+        let mut added_bootstrap = false;
+        for raw in bootstrap_addrs {
+            if let Ok(mut ma) = raw.trim().parse::<Multiaddr>() {
+                if let Some(libp2p::multiaddr::Protocol::P2p(pid)) = ma.pop() {
+                    swarm.behaviour_mut().kad.add_address(&pid, ma.clone());
+                    let _ = swarm.dial(ma);
+                    added_bootstrap = true;
+                }
+            }
+        }
+        if added_bootstrap {
+            let _ = swarm.behaviour_mut().kad.bootstrap();
+        }
+
+        {
+            let mut g = st_task.lock();
+            g.running = true;
+            g.peer_id = peer_id.clone();
+            g.connected_peers.clear();
+            g.listen_addrs.clear();
+            g.autonat_status = "probing".to_string();
+            g.cmd_tx = Some(cmd_tx);
+        }
+        let _ = ready_tx.send(Ok(peer_id));
+
+        loop {
+            tokio::select! {
+                cmd = cmd_rx.recv() => {
+                    match cmd {
+                        Some(SwarmCmd::Publish { topic, payload }) => {
+                            let t = IdentTopic::new(if topic.trim().is_empty() { DEFAULT_MESH_TOPIC } else { topic.trim() });
+                            let _ = swarm.behaviour_mut().gossipsub.subscribe(&t);
+                            let _ = swarm.behaviour_mut().gossipsub.publish(t, payload.into_bytes());
+                        }
+                        Some(SwarmCmd::Stop) | None => break,
+                    }
+                }
+                event = swarm.select_next_some() => {
+                    match event {
+                        SwarmEvent::NewListenAddr { address, .. } => {
+                            let mut g = st_task.lock();
+                            if g.listen_addrs.len() < 12 {
+                                g.listen_addrs.push(address.to_string());
+                            }
+                        }
+                        SwarmEvent::ConnectionEstablished { peer_id, .. } => {
+                            st_task.lock().connected_peers.insert(peer_id.to_string());
+                        }
+                        SwarmEvent::ConnectionClosed { peer_id, num_established, .. } => {
+                            if num_established == 0 {
+                                st_task.lock().connected_peers.remove(&peer_id.to_string());
+                            }
+                        }
+                        SwarmEvent::Behaviour(ev) => match ev {
+                            WhineChatBehaviourEvent::Gossipsub(libp2p::gossipsub::Event::Message { message, .. }) => {
+                                if let Ok(text) = String::from_utf8(message.data) {
+                                    push_event(&st_task, text);
+                                }
+                            }
+                            WhineChatBehaviourEvent::Mdns(libp2p::mdns::Event::Discovered(list)) => {
+                                for (pid, addr) in list {
+                                    swarm.behaviour_mut().kad.add_address(&pid, addr.clone());
+                                    st_task.lock().connected_peers.insert(pid.to_string());
+                                    push_event(
+                                        &st_task,
+                                        serde_json::json!({
+                                            "type": "libp2p_peer",
+                                            "peer_id": pid.to_string(),
+                                            "addr": addr.to_string(),
+                                        })
+                                        .to_string(),
+                                    );
+                                }
+                            }
+                            WhineChatBehaviourEvent::Autonat(libp2p::autonat::Event::StatusChanged { new, .. }) => {
+                                let label = match new {
+                                    libp2p::autonat::NatStatus::Public(a) => format!("public:{a}"),
+                                    libp2p::autonat::NatStatus::Private => "private".to_string(),
+                                    libp2p::autonat::NatStatus::Unknown => "unknown".to_string(),
+                                };
+                                st_task.lock().autonat_status = label;
+                            }
+                            _ => {}
+                        },
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        let mut g = st_task.lock();
+        g.running = false;
+        g.cmd_tx = None;
+        g.connected_peers.clear();
+        g.listen_addrs.clear();
+    });
+
+    ready_rx
+        .recv_timeout(Duration::from_secs(10))
+        .map_err(|_| "libp2p startup timed out".to_string())?
+}
+
+pub fn libp2p_publish(topic: &str, payload: &str) -> bool {
+    let tx = state().lock().cmd_tx.clone();
+    match tx {
+        Some(sender) => sender
+            .send(SwarmCmd::Publish {
+                topic: topic.to_string(),
+                payload: payload.to_string(),
+            })
+            .is_ok(),
+        None => false,
+    }
+}
+
+pub fn libp2p_poll_events() -> Vec<String> {
+    let mut g = state().lock();
+    g.events.drain(..).collect()
+}
+
+pub fn libp2p_status_json() -> String {
+    let g = state().lock();
+    serde_json::json!({
+        "running": g.running,
+        "peer_id": g.peer_id,
+        "connected_peers": g.connected_peers.len(),
+        "autonat_status": g.autonat_status,
+        "listen_addrs": g.listen_addrs,
+    })
+    .to_string()
+}
+
+pub fn libp2p_stop() {
+    let tx = state().lock().cmd_tx.take();
+    if let Some(sender) = tx {
+        let _ = sender.send(SwarmCmd::Stop);
+    }
+    state().lock().running = false;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_libp2p_starts_and_stops_cleanly() {
+        let peer_id = libp2p_start(0, false, vec![]).expect("swarm starts on ephemeral port");
+        assert!(!peer_id.is_empty());
+        let status: serde_json::Value = serde_json::from_str(&libp2p_status_json()).unwrap();
+        assert_eq!(status["running"], true);
+        assert_eq!(status["peer_id"], peer_id);
+        libp2p_stop();
+    }
+}

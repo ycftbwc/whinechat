@@ -938,6 +938,244 @@ pub fn pool_prune_dead(max_failures: i32) -> i32 {
     pool.prune_dead(max_failures.max(1) as u32) as i32
 }
 
+// ============================================================================
+// v0.5.0: Real RFC 9420 MLS (openmls), embedded libp2p, Arti Tor, str0m WebRTC,
+// wtransport HTTP/3, emissary I2P, and pure-Rust Reticulum.
+// ============================================================================
+
+#[uniffi::export]
+pub fn mls_generate_key_package(seed_hex: String, display_name: String) -> String {
+    whinechat_chat::mls_generate_key_package(&seed_hex, &display_name).unwrap_or_default()
+}
+
+#[uniffi::export]
+pub fn mls_create_group(seed_hex: String, display_name: String, group_id: String) -> i64 {
+    whinechat_chat::mls_create_group(&seed_hex, &display_name, &group_id)
+        .map(|e| e as i64)
+        .unwrap_or(-1)
+}
+
+#[uniffi::export]
+pub fn mls_add_member(
+    seed_hex: String,
+    group_id: String,
+    member_key_package_b64: String,
+) -> String {
+    match whinechat_chat::mls_add_member(&seed_hex, &group_id, &member_key_package_b64) {
+        Ok(res) => serde_json::json!({
+            "ok": true,
+            "commit_b64": res.commit_b64,
+            "welcome_b64": res.welcome_b64,
+            "epoch": res.epoch as i64,
+            "member_leaf_index": res.member_leaf_index as i32,
+        })
+        .to_string(),
+        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+    }
+}
+
+#[uniffi::export]
+pub fn mls_join_welcome(seed_hex: String, group_id: String, welcome_b64: String) -> i64 {
+    whinechat_chat::mls_join_from_welcome(&seed_hex, &group_id, &welcome_b64)
+        .map(|e| e as i64)
+        .unwrap_or(-1)
+}
+
+#[uniffi::export]
+pub fn mls_remove_member(seed_hex: String, group_id: String, member_leaf_index: i32) -> String {
+    if member_leaf_index < 0 {
+        return r#"{"ok":false,"error":"invalid_leaf_index"}"#.to_string();
+    }
+    match whinechat_chat::mls_remove_member(&seed_hex, &group_id, member_leaf_index as u32) {
+        Ok(res) => serde_json::json!({
+            "ok": true,
+            "commit_b64": res.commit_b64,
+            "epoch": res.epoch as i64,
+        })
+        .to_string(),
+        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+    }
+}
+
+#[uniffi::export]
+pub fn mls_encrypt_message(seed_hex: String, group_id: String, plaintext: String) -> String {
+    whinechat_chat::mls_encrypt_application(&seed_hex, &group_id, &plaintext).unwrap_or_default()
+}
+
+#[uniffi::export]
+pub fn mls_process_message(seed_hex: String, group_id: String, message_b64: String) -> String {
+    match whinechat_chat::mls_process_message(&seed_hex, &group_id, &message_b64) {
+        Ok(m) => serde_json::json!({
+            "ok": true,
+            "kind": m.kind,
+            "plaintext": m.plaintext,
+            "sender_hex": m.sender_hex,
+            "epoch": m.epoch as i64,
+        })
+        .to_string(),
+        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+    }
+}
+
+#[uniffi::export]
+pub fn mls_select_winning_commit(
+    epoch: i64,
+    commit_a_b64: String,
+    commit_b_b64: String,
+) -> bool {
+    let a = base64::engine::general_purpose::STANDARD
+        .decode(commit_a_b64.trim())
+        .unwrap_or_default();
+    let b = base64::engine::general_purpose::STANDARD
+        .decode(commit_b_b64.trim())
+        .unwrap_or_default();
+    whinechat_chat::select_winning_commit(epoch.max(0) as u64, &a, &b)
+}
+
+#[uniffi::export]
+pub fn libp2p_start(listen_port: i32, dht_server_mode: bool, bootstrap_json: String) -> String {
+    let addrs: Vec<String> = serde_json::from_str(&bootstrap_json).unwrap_or_default();
+    whinechat_transport::libp2p_start(listen_port.clamp(0, 65535) as u16, dht_server_mode, addrs)
+        .unwrap_or_default()
+}
+
+#[uniffi::export]
+pub fn libp2p_stop() {
+    whinechat_transport::libp2p_stop();
+}
+
+#[uniffi::export]
+pub fn libp2p_publish(topic: String, payload: String) -> bool {
+    whinechat_transport::libp2p_publish(&topic, &payload)
+}
+
+#[uniffi::export]
+pub fn libp2p_poll_events() -> String {
+    serde_json::to_string(&whinechat_transport::libp2p_poll_events())
+        .unwrap_or_else(|_| "[]".to_string())
+}
+
+#[uniffi::export]
+pub fn libp2p_status_json() -> String {
+    whinechat_transport::libp2p_status_json()
+}
+
+#[uniffi::export]
+pub fn tor_start_embedded(data_dir: String) -> String {
+    whinechat_transport::tor_start_embedded(&data_dir)
+}
+
+#[uniffi::export]
+pub fn tor_stop_embedded() {
+    whinechat_transport::tor_stop_embedded();
+}
+
+#[uniffi::export]
+pub fn tor_status_json() -> String {
+    whinechat_transport::tor_status_json()
+}
+
+#[uniffi::export]
+pub fn tor_http_post_blocking(url: String, body: String, content_type: String) -> String {
+    whinechat_transport::tor_http_request_blocking("POST", &url, &body, &content_type)
+        .unwrap_or_default()
+}
+
+#[uniffi::export]
+pub fn tor_http_get_blocking(url: String) -> String {
+    whinechat_transport::tor_http_request_blocking("GET", &url, "", "text/plain")
+        .unwrap_or_default()
+}
+
+#[uniffi::export]
+pub fn webrtc_create_offer(peer_id: String, advertised_ip: String) -> String {
+    let ip = (!advertised_ip.trim().is_empty()).then_some(advertised_ip.trim());
+    whinechat_transport::webrtc_create_offer(&peer_id, ip).unwrap_or_default()
+}
+
+#[uniffi::export]
+pub fn webrtc_accept_offer(peer_id: String, offer_sdp: String, advertised_ip: String) -> String {
+    let ip = (!advertised_ip.trim().is_empty()).then_some(advertised_ip.trim());
+    whinechat_transport::webrtc_accept_offer(&peer_id, &offer_sdp, ip).unwrap_or_default()
+}
+
+#[uniffi::export]
+pub fn webrtc_accept_answer(peer_id: String, answer_sdp: String) -> bool {
+    whinechat_transport::webrtc_accept_answer(&peer_id, &answer_sdp).is_ok()
+}
+
+#[uniffi::export]
+pub fn webrtc_send_text(peer_id: String, payload: String) -> bool {
+    whinechat_transport::webrtc_send_text(&peer_id, &payload)
+}
+
+#[uniffi::export]
+pub fn webrtc_poll_messages_json() -> String {
+    whinechat_transport::webrtc_poll_messages_json()
+}
+
+#[uniffi::export]
+pub fn webrtc_status_json() -> String {
+    whinechat_transport::webrtc_status_json()
+}
+
+#[uniffi::export]
+pub fn webrtc_close(peer_id: String) {
+    whinechat_transport::webrtc_close(&peer_id);
+}
+
+#[uniffi::export]
+pub fn webtransport_rpc_blocking(url: String, request_json: String) -> String {
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+        return String::new();
+    };
+    rt.block_on(whinechat_transport::send_webtransport_rpc(&url, &request_json))
+        .unwrap_or_default()
+}
+
+#[uniffi::export]
+pub fn i2p_start_embedded(data_dir: String) -> String {
+    whinechat_transport::i2p_start_embedded(&data_dir)
+}
+
+#[uniffi::export]
+pub fn i2p_stop_embedded() {
+    whinechat_transport::i2p_stop_embedded();
+}
+
+#[uniffi::export]
+pub fn i2p_status_json() -> String {
+    whinechat_transport::i2p_status_json()
+}
+
+#[uniffi::export]
+pub fn reticulum_start(udp_port: i32, tcp_peers_json: String) -> String {
+    let peers: Vec<String> = serde_json::from_str(&tcp_peers_json).unwrap_or_default();
+    whinechat_transport::reticulum_start(udp_port.clamp(0, 65535) as u16, peers).unwrap_or_default()
+}
+
+#[uniffi::export]
+pub fn reticulum_stop() {
+    whinechat_transport::reticulum_stop();
+}
+
+#[uniffi::export]
+pub fn reticulum_send_hex(dest_hex: String, payload_hex: String, target_addr: String) -> bool {
+    let payload = hex::decode(payload_hex.trim()).unwrap_or_default();
+    let target = (!target_addr.trim().is_empty()).then_some(target_addr.trim());
+    whinechat_transport::reticulum_send(&dest_hex, &payload, target)
+}
+
+#[uniffi::export]
+pub fn reticulum_poll_json() -> String {
+    whinechat_transport::reticulum_poll_json()
+}
+
+#[uniffi::export]
+pub fn reticulum_status_json() -> String {
+    whinechat_transport::reticulum_status_json()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1105,5 +1343,45 @@ mod tests {
         pool_record_outcome("r1".into(), true, 40, 200, 1000);
         let picks: serde_json::Value = serde_json::from_str(&pool_pick_subset_json("nostr".into(), 2)).unwrap();
         assert!(picks.as_array().unwrap().len() >= 1);
+    }
+
+    #[test]
+    fn v050_ffi_mls_reticulum_and_libp2p_work() {
+        let alice = "d1".repeat(32);
+        let bob = "e2".repeat(32);
+        let gid = "ffi-mls-test";
+        let bob_kp = mls_generate_key_package(bob.clone(), "Bob".into());
+        assert!(!bob_kp.is_empty());
+        assert_eq!(mls_create_group(alice.clone(), "Alice".into(), gid.into()), 0);
+        let added: serde_json::Value =
+            serde_json::from_str(&mls_add_member(alice.clone(), gid.into(), bob_kp)).unwrap();
+        assert_eq!(added["ok"], true);
+        let welcome = added["welcome_b64"].as_str().unwrap().to_string();
+        assert!(mls_join_welcome(bob.clone(), gid.into(), welcome) >= 0);
+        let ct = mls_encrypt_message(alice.clone(), gid.into(), "ffi-mls-msg".into());
+        let proc_res: serde_json::Value =
+            serde_json::from_str(&mls_process_message(bob.clone(), gid.into(), ct)).unwrap();
+        assert_eq!(proc_res["plaintext"], "ffi-mls-msg");
+        let rm: serde_json::Value = serde_json::from_str(&mls_remove_member(
+            alice,
+            gid.into(),
+            added["member_leaf_index"].as_i64().unwrap() as i32,
+        ))
+        .unwrap();
+        assert_eq!(rm["ok"], true);
+        let c_a = base64::engine::general_purpose::STANDARD.encode(b"a");
+        let c_b = base64::engine::general_purpose::STANDARD.encode(b"b");
+        assert_ne!(
+            mls_select_winning_commit(1, c_a.clone(), c_b.clone()),
+            mls_select_winning_commit(1, c_b, c_a)
+        );
+
+        let rns_addr = reticulum_start(0, "[]".into());
+        assert!(!rns_addr.is_empty());
+        reticulum_stop();
+
+        let pid = libp2p_start(0, false, "[]".into());
+        assert!(!pid.is_empty());
+        libp2p_stop();
     }
 }

@@ -39,9 +39,11 @@ class NtfyMailboxTransport(
 
     @Volatile private var activeDoh: Boolean = useDoh
     @Volatile private var activeTor: Boolean = torSocks5Enabled
+    @Volatile private var useEmbeddedTor: Boolean = false
     @Volatile private var client: OkHttpClient = buildClient(useDoh, torSocks5Enabled)
 
-    fun configureRouting(doh: Boolean, tor: Boolean) {
+    fun configureRouting(doh: Boolean, tor: Boolean, embeddedTor: Boolean = false) {
+        useEmbeddedTor = embeddedTor
         if (doh != activeDoh || tor != activeTor) {
             activeDoh = doh
             activeTor = tor
@@ -57,7 +59,15 @@ class NtfyMailboxTransport(
         val urls = ntfyBaseUrls(instances)
         if (urls.isEmpty()) return@withContext false to "No ntfy instances"
         val cleanTopic = sanitizeTopic(topic)
+        val embeddedReady = useEmbeddedTor && runCatching {
+            json.parseToJsonElement(NativeCryptoBridge.torStatusJson()).jsonObject["ready"]?.jsonPrimitive?.content == "true"
+        }.getOrDefault(false)
         for (base in urls.take(3)) {
+            if (embeddedReady) {
+                val resp = NativeCryptoBridge.torHttpPostBlocking("$base/$cleanTopic", envelopeJson, "text/plain; charset=utf-8")
+                if (resp.isNotBlank()) return@withContext true to "$base (Arti)"
+            }
+            val started = System.nanoTime()
             val ok = runCatching {
                 val req = Request.Builder()
                     .url("$base/$cleanTopic")
@@ -67,6 +77,10 @@ class NtfyMailboxTransport(
             }.onFailure { t ->
                 onFailureSignal(t is UnknownHostException, t is SSLException, t !is UnknownHostException && t !is SSLException)
             }.getOrDefault(false)
+            val latency = ((System.nanoTime() - started) / 1_000_000L).toInt().coerceAtLeast(1)
+            instances.firstOrNull { it.address.trimEnd('/') == base }?.let { inst ->
+                NativeCryptoBridge.poolRecordOutcome(inst.id, ok, latency, envelopeJson.length.toLong(), System.currentTimeMillis() / 1000L)
+            }
             if (ok) return@withContext true to base
         }
         false to "All ntfy mirrors failed"
@@ -79,16 +93,23 @@ class NtfyMailboxTransport(
         val urls = ntfyBaseUrls(instances)
         val cleanTopic = sanitizeTopic(topic)
         val out = mutableListOf<String>()
+        val embeddedReady = useEmbeddedTor && runCatching {
+            json.parseToJsonElement(NativeCryptoBridge.torStatusJson()).jsonObject["ready"]?.jsonPrimitive?.content == "true"
+        }.getOrDefault(false)
         for (base in urls.take(2)) {
-            val lines = runCatching {
-                val req = Request.Builder()
-                    .url("$base/$cleanTopic/json?poll=1&since=all")
-                    .get()
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) emptyList() else resp.body.string().lines()
-                }
-            }.getOrDefault(emptyList())
+            val lines = if (embeddedReady) {
+                NativeCryptoBridge.torHttpGetBlocking("$base/$cleanTopic/json?poll=1&since=all").lines()
+            } else {
+                runCatching {
+                    val req = Request.Builder()
+                        .url("$base/$cleanTopic/json?poll=1&since=all")
+                        .get()
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) emptyList() else resp.body.string().lines()
+                    }
+                }.getOrDefault(emptyList())
+            }
             for (line in lines) {
                 if (line.isBlank()) continue
                 val msg = runCatching {

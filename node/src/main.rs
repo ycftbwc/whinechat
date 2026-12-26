@@ -26,7 +26,9 @@ use whinechat_node_core::{
     NodeCaps, NodeServiceController, NodeTier, ReachabilityClass, ReachabilityEvidence,
 };
 use whinechat_protocol::{ContactCard, UpdateManifest};
-use whinechat_transport::{build_overlay_swarm, OverlayConfig, WhineChatBehaviourEvent};
+use whinechat_transport::{
+    build_overlay_swarm, start_webtransport_server, OverlayConfig, WhineChatBehaviourEvent,
+};
 
 const BUNDLED_INSTANCES_JSON: &str = include_str!("../../core/data/instances.json");
 const MAX_LINE_BYTES: usize = 256 * 1024;
@@ -897,6 +899,23 @@ async fn main() -> Result<()> {
                 .await
                 .with_context(|| format!("failed to bind TCP listener on {tcp_bind}"))?;
 
+            let wt_port = cfg.listen_port.saturating_add(2);
+            let wt_state = Arc::clone(&state);
+            let wt_handler: Arc<dyn Fn(String) -> String + Send + Sync> = Arc::new(move |line| {
+                let resp = handle_request_json(&wt_state, &line, "webtransport");
+                serde_json::to_string(&resp).unwrap_or_else(|_| r#"{"ok":false}"#.to_string())
+            });
+            let wt_handle = match start_webtransport_server(wt_port, wt_handler).await {
+                Ok((p, h)) => {
+                    tracing::info!("WebTransport HTTP/3 RPC listening on UDP {p}");
+                    Some(h)
+                }
+                Err(e) => {
+                    tracing::warn!("WebTransport listener unavailable ({e}); continuing with TCP/libp2p");
+                    None
+                }
+            };
+
             let mut swarm_opt = match build_overlay_swarm(&OverlayConfig {
                 agent_version: format!("whinechat-node/{}", env!("CARGO_PKG_VERSION")),
                 idle_timeout_sec: 45,
@@ -1011,6 +1030,9 @@ async fn main() -> Result<()> {
                 }
             }
 
+            if let Some(h) = wt_handle {
+                h.abort();
+            }
             if cfg.enable_upnp && upnp_mapped {
                 let _ = try_upnp_unmap(cfg.listen_port).await;
             }

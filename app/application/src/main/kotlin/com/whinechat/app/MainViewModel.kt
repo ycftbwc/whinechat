@@ -239,6 +239,8 @@ class MainViewModel(
                     if (p != null) {
                         val seed = identityRepo.getOrCreateSeedHex()
                         val pubTags = tList.filter { it.visibility == VisibilityLevel.PUBLIC }.map { it.displayName }
+                        val friendTags = tList.filter { it.visibility == VisibilityLevel.FRIENDS_ONLY }.map { it.displayName }
+                        engine.setRestrictedTags(friendTags)
                         engine.configureIdentity(seed, p, pubTags)
                         val host = lanAddr.substringBefore(':').takeIf { it.isNotBlank() && it != "0.0.0.0" }
                         val port = lanAddr.substringAfter(':', "").toIntOrNull()
@@ -597,6 +599,7 @@ class MainViewModel(
                 ),
             )
             val peerKeys = discoveredPeers.value.map { it.publicKeyHex }
+            engine.removeMlsMemberAndRotate(gid, 1)
             engine.sendGroupRekey(gid, newKey, peerKeys)
             _statusBanner.value = "Rotated encryption key for \"${thread.title}\". Share new QR to re-invite members."
         }
@@ -743,6 +746,7 @@ class MainViewModel(
     fun createChatRequest(peer: PeerSummary): String {
         val threadId = "dm-${peer.publicKeyHex.take(16)}"
         viewModelScope.launch {
+            engine.startWebRtcSession(peer.publicKeyHex)
             db.chatDao().upsertThread(
                 ThreadEntity(
                     id = threadId,
@@ -842,6 +846,7 @@ class MainViewModel(
             val gKey = InviteCodec.randomGroupKeyHex()
             val threadId = "grp-$gid"
             engine.subscribeGroupTopic(gid, gKey)
+            engine.createMlsGroup(gid, members.map { it.publicKeyHex })
             db.chatDao().upsertThread(
                 ThreadEntity(
                     id = threadId,

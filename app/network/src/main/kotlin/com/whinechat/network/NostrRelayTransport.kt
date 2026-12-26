@@ -39,6 +39,7 @@ class NostrRelayTransport(
     private val onStatusChanged: (connectedCount: Int, totalTarget: Int, latencyMs: Int, note: String) -> Unit,
     private val onFailureSignal: (isDns: Boolean, isTls: Boolean, isTcp: Boolean) -> Unit = { _, _, _ -> },
     private val onDiscoveredRelayUrl: (url: String) -> Unit = {},
+    private val onPeerMlsKeyPackage: (peerPubHex: String, kpB64: String) -> Unit = { _, _ -> },
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -232,7 +233,15 @@ class NostrRelayTransport(
         sockets.values.forEach { subscribeInbox(it) }
     }
 
-    fun publishPresence(displayName: String, fp: String, ed25519Hex: String, x25519Hex: String, publicTags: List<String>) {
+    fun publishPresence(
+        displayName: String,
+        fp: String,
+        ed25519Hex: String,
+        x25519Hex: String,
+        publicTags: List<String>,
+        mlsKeyPackageB64: String = "",
+        friendTagsEncMap: Map<String, String> = emptyMap(),
+    ) {
         if (localSeedHex.length != 64 || sockets.isEmpty()) return
         val content = buildJsonObject {
             put("name", displayName)
@@ -240,6 +249,15 @@ class NostrRelayTransport(
             put("ed25519", ed25519Hex)
             put("x25519", x25519Hex)
             put("tags", buildJsonArray { publicTags.take(12).forEach { add(it) } })
+            if (mlsKeyPackageB64.isNotBlank()) put("mlsKp", mlsKeyPackageB64)
+            if (friendTagsEncMap.isNotEmpty()) {
+                put(
+                    "friend_tags",
+                    buildJsonObject {
+                        friendTagsEncMap.forEach { (k, v) -> put(k, v) }
+                    },
+                )
+            }
         }.toString()
         val tagsJson = buildJsonArray {
             addJsonArray { add("d"); add("whinechat-presence") }
@@ -307,12 +325,16 @@ class NostrRelayTransport(
                     val name = body["name"]?.jsonPrimitive?.content ?: "Peer"
                     val fp = body["fp"]?.jsonPrimitive?.content ?: ed.take(4).uppercase()
                     val tags = body["tags"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content } ?: emptyList()
+                    val mlsKp = body["mlsKp"]?.jsonPrimitive?.content.orEmpty()
+                    if (mlsKp.isNotBlank()) onPeerMlsKeyPackage(ed, mlsKp)
+                    val encFriendTags = body["friend_tags"]?.jsonObject?.get(localEd25519Hex)?.jsonPrimitive?.content.orEmpty()
+                    val extraTags = if (encFriendTags.isNotBlank()) listOf("__enc__:$x:$encFriendTags") else emptyList()
                     onPeerDiscovered(
                         PeerSummary(
                             publicKeyHex = ed,
                             displayName = name,
                             shortFingerprint = fp,
-                            tags = tags,
+                            tags = tags + extraTags,
                             coarseLocationLabel = "Public relay",
                             hopCount = 1,
                             isNearbyRadio = false,

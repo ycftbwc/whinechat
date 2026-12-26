@@ -524,12 +524,15 @@ pub fn negentropy_respond(records: &[(u64, [u8; 32])], query: &[u8]) -> Result<V
         .map_err(|e| ProtocolError::Negentropy(format!("{e:?}")))
 }
 
+/// Symmetric reconciliation delta `(have_ids, need_ids)`.
+pub type NegentropyDelta = (Vec<[u8; 32]>, Vec<[u8; 32]>);
+
 /// Finishes an initiator round, returning `(have_ids, need_ids)` identifying the
 /// exact symmetric delta between both peers without transferring full sets.
 pub fn negentropy_finish_initiator(
     records: &[(u64, [u8; 32])],
     reply: &[u8],
-) -> Result<(Vec<[u8; 32]>, Vec<[u8; 32]>), ProtocolError> {
+) -> Result<NegentropyDelta, ProtocolError> {
     let storage = build_negentropy_storage(records)?;
     let mut session = negentropy::Negentropy::borrowed(&storage, 0)
         .map_err(|e| ProtocolError::Negentropy(format!("{e:?}")))?;
