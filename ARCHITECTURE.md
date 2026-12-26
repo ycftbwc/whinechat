@@ -1,6 +1,6 @@
 # WhineChat Architecture
 
-> Status: Initial M0 design specification (written, unverified in CI). Will be expanded as M1–M6 modules and Phase F benchmarks complete.
+> Status: **`v0.3.0` CI-verified** architecture (Android app, shared Rust core via UniFFI 0.29.5, and headless Linux node with `libp2p 0.57.1` + SQLite WAL). Physical-hardware radio testing remains tracked in [docs/status-report.md](docs/status-report.md).
 
 ## 1. High-Level System Design
 
@@ -79,10 +79,10 @@ Every transport implements the single `Transport` trait in `core/whinechat-trans
 | Direct TCP (IPv4/v6) | Reachable IP / port | Very low / Low | Peer IPs, timing | Low-Medium | Internet | Implemented (M3) | Unit + sim |
 | Direct QUIC/UDP | UDP path | Very low / Low | Peer IPs, QUIC SNI | Low-Medium | Internet | Implemented (M3) | Unit + sim |
 | mDNS / DNS-SD (LAN) | Same Wi-Fi / hotspot | Very low / Very low | Local LAN peers | Local only | 30–100 m / 10–30 m | Implemented (M3) | Unit + platform bridge |
-| BLE Advertising + GATT | BT radio | Low (HW filtered) / Very low | Rotating ephemeral beacon | Local only | 30–80 m / 10–25 m (1M PHY) | Implemented (M3/M5) | Unit + sim; HW untested |
+| BLE Advertising + GATT | BT radio | Low (HW filtered) / Very low | Rotating ephemeral beacon | Local only | 30–80 m / 10–25 m (1M PHY) | Implemented (`BleMeshPresenceAdapter` + `BleGattMeshChannel` + `BleMatchBus`, v0.3.0) | Unit + CI compile; HW untested |
 | BLE Extended + Coded PHY | BT 5.0+ radio | Low / Very low | Rotating ephemeral beacon | Local only | 150–400 m / 40–100 m | Implemented w/ 1M fallback (M5) | Capability probe; HW untested |
-| Wi-Fi Aware (NAN) | Android 8+ Wi-Fi Aware | Medium / Low (burst) | Local peer session | Local only | 50–150 m / 20–50 m | Implemented (M5) | Bridge + mock; HW untested |
-| Wi-Fi Direct | Wi-Fi P2P | Medium / Low (burst) | Local peer group | Local only | 50–150 m / 20–50 m | Implemented (M5) | Bridge + mock; HW untested |
+| Wi-Fi Aware (NAN) | Android 8+ Wi-Fi Aware | Medium / Low (burst) | Local peer session | Local only | 50–150 m / 20–50 m | Implemented & wired in `RustBackedEngine` (v0.3.0) | Bridge + CI compile; HW untested |
+| Wi-Fi Direct | Wi-Fi P2P | Medium / Low (burst) | Local peer group | Local only | 50–150 m / 20–50 m | Implemented & wired in `RustBackedEngine` (v0.3.0) | Bridge + CI compile; HW untested |
 | USB Tethering / OTG LAN | Cable | Negligible / Low | Direct link | Physical | Cable length | Implemented (M5) | Interface detection |
 | libp2p / IPFS Overlay | Public bootstrap/relay | Low-Med / Low-Med | Peer ID, IP to relay | Medium | Internet | Implemented (M3) | Sim + live CI check |
 | BitTorrent Mainline DHT | UDP bootstrap routers | Low / Very low | Infohash query, IP | Low-Medium | Internet | Implemented (M3) | Unit + live CI check |
@@ -92,21 +92,22 @@ Every transport implements the single `Transport` trait in `core/whinechat-trans
 | WebRTC + STUN | STUN + signaling | Medium / Low | IP to STUN/signaler | Low | Internet | Partial (STUN + signaling framing, M3) | Unit + live STUN |
 | WebTransport / HTTP3 | QUIC 443 endpoint | Low / Low | SNI/IP | Low | Internet | Partial (endpoint adapter/fallback, M6) | Unit |
 | HTTP(S) Long-Poll | HTTPS relay/mailbox | Low-Med / Medium | SNI/IP | Very low | Internet | Implemented (M6) | Unit + sim |
-| Anonymous MQTT (TLS/WSS) | Open MQTT broker | Low / Low | IP, topic hash | Low (TLS 443) | Internet | Implemented (M6) | Unit + live CI check |
-| ntfy-style Pub/Sub | Open ntfy server | Low / Low | IP, topic hash | Very low (HTTPS) | Internet | Implemented (M6) | Unit + live CI check |
-| DoH / DoT Resolution | Public resolver | Negligible / Very low | Query to resolver | Very low | Internet | Implemented (M6) | Unit |
+| Anonymous MQTT (TLS/WSS) | Open MQTT broker | Low / Low | IP, topic hash | Low (TLS 443) | Internet | Implemented (`MqttCarrierTransport` 3.1.1 QoS-0, v0.3.0) | Unit + live instance list |
+| ntfy-style Pub/Sub | Open ntfy server | Low / Low | IP, topic hash | Very low (HTTPS) | Internet | Implemented (`NtfyMailboxTransport` w/ DoH + Tor, v0.3.0) | Unit + live instance list |
+| DoH / DoT Resolution | Public resolver | Negligible / Very low | Query to resolver | Very low | Internet | Implemented (`DohDnsResolver` RFC 8484 Quad9/CF, v0.3.0) | Unit |
 | DNS TXT Tunnel (fallback) | Authoritative zone | Low / High overhead | DNS pattern | Medium | Internet | Partial (codec + client, opt-in, M6) | Unit |
-| Tor (+ obfs4/Snowflake/webtunnel/meek) | Tor / PT bridge binary | Med-High / Medium | Guard/bridge IP | Very low (w/ PT) | Internet | Partial (SOCKS5 + bridge config/gossip, Arti optional; see DECISIONS) | Unit + config test |
+| Tor (+ obfs4/Snowflake/webtunnel/meek) | Tor / PT bridge binary | Med-High / Medium | Guard/bridge IP | Very low (w/ PT) | Internet | Implemented (SOCKS5 `127.0.0.1:9050` routing in Nostr/`ntfy` + bridge list, v0.3.0) | Unit + config test |
 | I2P (SAM + reseed) | Local I2P router / SAM | High / Medium | I2P participation | Low | Internet | Partial (SAM bridge adapter + reseed list, M6) | Unit |
 | Yggdrasil Overlay | Public peer list | Medium / Low | Overlay peering | Medium | Internet | Partial (peer pool + IPv6 adapter, M6) | Unit + live peer check |
 | Reticulum | Public transport nodes | Low / Very low | Transport framing | Low | Internet / RF | Skipped (no mature Rust client crate; revisit later) | N/A |
 | cjdns | Public peers | Medium / Low | Peering IP | Medium | Internet | Skipped (requires TUN/root privileges on Android) | N/A |
 | Veilid | Embedded core | High / Medium | AppDHT traffic | Low-Med | Internet | Skipped (heavy binary/RAM duplication with libp2p) | N/A |
 | External LoRa (Meshtastic) | USB-Serial / BLE radio | Very low (phone) | RF broadcast (encrypted) | RF local | 1–10 km / 0.5–3 km | Partial (protobuf frame codec + USB/BLE transport, M6) | Unit; HW untested |
-| NFC NDEF Contact Card | NFC hardware | Negligible | Tap only | Physical | < 5 cm | Implemented (M6) | Unit |
-| QR (static + animated multi-frame) | Camera / screen | Negligible | Optical | Physical | 0.2–2 m | Implemented (M6) | Unit |
-| Audio / Ultrasonic FSK | Mic + speaker | Low / Tiny | Acoustic | Local | 0.5–5 m / 0.5–2 m | Partial (opt-in FSK codec, M6) | Unit; HW untested |
-| File / USB / SD Peer Bundle | Storage | Negligible | Physical file | None | Physical | Implemented (M6) | Unit |
+| NFC NDEF Contact Card | NFC hardware | Negligible | Tap only | Physical | < 5 cm | Implemented (`ACTION_NDEF_DISCOVERED` handler, v0.3.0) | Unit; HW untested |
+| QR (static + animated multi-frame) | Camera / screen | Negligible | Optical | Physical | 0.2–2 m | Implemented (`AnimatedQrCode` + `WCQR` scanner reassembly, v0.3.0) | Unit + CameraX |
+| Audio / Ultrasonic FSK | Mic + speaker | Low / Tiny | Acoustic | Local | 0.5–5 m / 0.5–2 m | Implemented (`AcousticFskModem` `AudioTrack`/Goertzel `AudioRecord`, v0.3.0) | Unit PCM round-trip; HW untested |
+| File / USB / SD Peer Bundle | Storage | Negligible | Physical file | None | Physical | Implemented (`.wcbundle` export/import UI, v0.3.0) | Unit |
+| UnifiedPush Wake-Up | User distributor (ntfy/Sunup) | Very low / Tiny | Wake ping only | Low | Internet | Implemented (`WhineChatUnifiedPushService` 3.3.6, v0.3.0) | CI compile; HW untested |
 | Dead Drops (off by default) | Public paste/git-style host | Negligible / Tiny | IP, upload time | Very low | Internet | Skipped by default (ToS audit pending per host) | N/A |
 | Google Nearby Connections | Play Services | Medium / Low | Google telemetry | N/A | N/A | Skipped (violates zero Play Services core principle) | N/A |
 
