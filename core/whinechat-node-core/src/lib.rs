@@ -1,6 +1,8 @@
 //! Shared node tier logic for Android Full Nodes, dedicated spare-phone
 //! nodes, and the headless Linux node binary.
 
+pub mod natpmp;
+
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
@@ -316,5 +318,18 @@ mod tests {
         assert!(ctrl.admit_relay([1u8; 32], 600).is_err());
         ctrl.downgrade_to_helper();
         assert_eq!(ctrl.tier, NodeTier::Helper);
+    }
+
+    #[test]
+    fn natpmp_map_and_unmap_roundtrip() {
+        let map_req = natpmp::encode_natpmp_map_request(natpmp::NatPmpProtocol::Tcp, 4001, 4001, 3600);
+        assert_eq!(map_req[0], 0);
+        assert_eq!(map_req[1], 2);
+        let unmap = natpmp::encode_natpmp_map_request(natpmp::NatPmpProtocol::Tcp, 4001, 0, 0);
+        assert_eq!(&unmap[8..12], &[0, 0, 0, 0]);
+        let mut resp = [0u8; 16];
+        resp[10..12].copy_from_slice(&4001u16.to_be_bytes());
+        resp[12..16].copy_from_slice(&3600u32.to_be_bytes());
+        assert_eq!(natpmp::parse_natpmp_map_response(&resp), Some((4001, 3600)));
     }
 }

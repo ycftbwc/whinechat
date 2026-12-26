@@ -25,5 +25,10 @@
                 <action android:name="com.whinechat.action.BLE_BEACON_MATCH" />
             </intent-filter>
         </receiver>
+
+        <service
+            android:name=".MeshPlusForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
     </application>
 </manifest>
