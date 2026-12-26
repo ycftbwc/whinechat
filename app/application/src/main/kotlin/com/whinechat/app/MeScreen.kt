@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +47,7 @@ import com.whinechat.designsystem.ConstellationCard
 import com.whinechat.designsystem.ConstellationIcons
 import com.whinechat.designsystem.ConstellationShapes
 import com.whinechat.designsystem.ConstellationSpacing
+import com.whinechat.designsystem.ConstellationTheme
 import com.whinechat.designsystem.SectionHeader
 import com.whinechat.designsystem.StatePlaceholder
 import com.whinechat.designsystem.TagPill
@@ -69,6 +71,7 @@ fun MeScreen(
     onToggleSignal: (String, Boolean) -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    onCycleAvatarSeed: () -> Unit = {},
     myInviteLink: String = "",
 ) {
     val context = LocalContext.current
@@ -109,11 +112,22 @@ fun MeScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Md),
             ) {
+                val ext = ConstellationTheme.extendedColors
+                val avatarColors = listOf(
+                    MaterialTheme.colorScheme.primaryContainer,
+                    MaterialTheme.colorScheme.secondaryContainer,
+                    MaterialTheme.colorScheme.tertiaryContainer,
+                    ext.highlight,
+                    ext.success.copy(alpha = 0.25f),
+                    MaterialTheme.colorScheme.surfaceVariant,
+                )
+                val avatarBg = avatarColors[(profile?.avatarSeed ?: 0) % avatarColors.size]
                 Box(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer),
+                        .background(avatarBg)
+                        .clickable { onCycleAvatarSeed() },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -128,7 +142,7 @@ fun MeScreen(
                         style = MaterialTheme.typography.titleLarge,
                     )
                     Text(
-                        text = "Encrypted local identity · no central account",
+                        text = "Tap badge to change color · no central account",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

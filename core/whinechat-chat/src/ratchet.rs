@@ -41,6 +41,20 @@ pub struct RatchetMessage {
     pub ciphertext: Vec<u8>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RatchetSessionSnapshot {
+    pub dh_self_secret: [u8; 32],
+    pub dh_self_pub: [u8; 32],
+    pub dh_remote_pub: Option<[u8; 32]>,
+    pub root_key: [u8; 32],
+    pub send_chain_key: Option<[u8; 32]>,
+    pub recv_chain_key: Option<[u8; 32]>,
+    pub send_n: u32,
+    pub recv_n: u32,
+    pub prev_n: u32,
+    pub skipped: Vec<([u8; 32], u32, [u8; 32])>,
+}
+
 pub struct DoubleRatchetSession {
     dh_self_secret: [u8; 32],
     dh_self_pub: [u8; 32],
@@ -88,6 +102,47 @@ impl DoubleRatchetSession {
             recv_n: 0,
             prev_n: 0,
             skipped: BTreeMap::new(),
+        })
+    }
+
+    pub fn to_json(&self) -> Result<String, RatchetError> {
+        let skipped = self
+            .skipped
+            .iter()
+            .map(|((dh, n), mk)| (*dh, *n, *mk))
+            .collect();
+        let snap = RatchetSessionSnapshot {
+            dh_self_secret: self.dh_self_secret,
+            dh_self_pub: self.dh_self_pub,
+            dh_remote_pub: self.dh_remote_pub,
+            root_key: self.root_key,
+            send_chain_key: self.send_chain_key,
+            recv_chain_key: self.recv_chain_key,
+            send_n: self.send_n,
+            recv_n: self.recv_n,
+            prev_n: self.prev_n,
+            skipped,
+        };
+        serde_json::to_string(&snap).map_err(|_| RatchetError::CodecFailed)
+    }
+
+    pub fn from_json(s: &str) -> Result<Self, RatchetError> {
+        let snap: RatchetSessionSnapshot = serde_json::from_str(s).map_err(|_| RatchetError::CodecFailed)?;
+        let mut skipped = BTreeMap::new();
+        for (dh, n, mk) in snap.skipped {
+            skipped.insert((dh, n), mk);
+        }
+        Ok(Self {
+            dh_self_secret: snap.dh_self_secret,
+            dh_self_pub: snap.dh_self_pub,
+            dh_remote_pub: snap.dh_remote_pub,
+            root_key: snap.root_key,
+            send_chain_key: snap.send_chain_key,
+            recv_chain_key: snap.recv_chain_key,
+            send_n: snap.send_n,
+            recv_n: snap.recv_n,
+            prev_n: snap.prev_n,
+            skipped,
         })
     }
 

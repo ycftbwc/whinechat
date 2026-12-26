@@ -2,6 +2,8 @@
 -keep class * implements com.sun.jna.** { *; }
 -keep class uniffi.** { *; }
 -keep class com.whinechat.model.** { *; }
+-keep class org.unifiedpush.** { *; }
+-keep class androidx.biometric.** { *; }
 -dontwarn java.awt.**
 -dontwarn javax.naming.**
 -dontwarn okhttp3.**

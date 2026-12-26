@@ -2,6 +2,7 @@ package com.whinechat.network
 
 import com.whinechat.model.ChatMessage
 import com.whinechat.model.DeliveryState
+import com.whinechat.model.ForcedTransportMode
 import com.whinechat.model.IdentityProfile
 import com.whinechat.model.InstanceEntry
 import com.whinechat.model.MeshMode
@@ -85,6 +86,13 @@ interface WhineChatEngine {
     suspend fun setMaxCensorshipResistance(enabled: Boolean)
     suspend fun setDailyDataCapMb(megabytes: Int)
     suspend fun setGhostMode(enabled: Boolean, passiveForward: Boolean)
+    suspend fun setForcedTransport(mode: ForcedTransportMode) = Unit
+    suspend fun triggerImmediateOutboxRetry(): Int = 0
+    suspend fun syncNodeMailboxes(): Int = 0
+    suspend fun importOfflineBundle(bundleText: String): Int = 0
+    suspend fun broadcastRevocation(revokedPubKeyHex: String, reason: String): Boolean = false
+    suspend fun playAcousticCard(): Boolean = false
+    suspend fun listenAcousticCard(): String? = null
     suspend fun pairNodeByCode(pairingCode: String): Result<String>
     suspend fun syncInstances(entries: List<InstanceEntry>)
     suspend fun exportSignedPeerBundle(): String

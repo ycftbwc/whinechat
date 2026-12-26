@@ -80,4 +80,75 @@ class NetworkCoreTests {
         assertEquals(32, secret.length)
         assertTrue(!NativeCryptoBridge.verifyTotp(secret, "abcdef"))
     }
+
+    @Test
+    fun meshBundlePoolEnforcesDedupHopCapAndTtl() {
+        val pool = MeshBundlePool(maxPoolBytes = 100L)
+        assertTrue(pool.addBundle("b1", "t", ByteArray(60) { 1 }, hopLimit = 2, ttlSec = 10, nowSec = 100))
+        assertTrue(!pool.addBundle("b1", "t", ByteArray(60) { 1 }, hopLimit = 2, ttlSec = 10, nowSec = 100))
+        assertTrue(pool.addBundle("b2", "t", ByteArray(60) { 2 }, hopLimit = 1, ttlSec = 10, nowSec = 101))
+        // Evicted oldest b1 to stay under 100 bytes.
+        assertEquals(1, pool.currentCount())
+        assertEquals("b2", pool.drainForRelay(5, nowSec = 102).first().id)
+        pool.decrementHop("b2")
+        assertEquals(0, pool.currentCount())
+        pool.addBundle("b3", "t", ByteArray(10) { 3 }, hopLimit = 2, ttlSec = 5, nowSec = 100)
+        assertEquals(1, pool.pruneExpired(nowSec = 110))
+    }
+
+    @Test
+    fun deviceLinkInviteRoundTrips() {
+        val seed = "12".repeat(32)
+        val url = InviteCodec.encodeDeviceLink(seed, "482910", "Spare Phone")
+        val parsed = InviteCodec.parse(url) as ParsedInvite.DeviceLink
+        assertEquals(seed, parsed.seedHex)
+        assertEquals("482910", parsed.pin)
+        assertEquals("Spare Phone", parsed.displayName)
+    }
+
+    @Test
+    fun dohQueryAndResponseParserHandleIpv4() {
+        val q = DohDnsResolver.buildDnsQuery("relay.example", qtype = 1)
+        assertTrue(q.size > 16)
+        assertEquals(0x01.toByte(), q[2]) // RD flag
+        // Build minimal DNS response with 1 question (copied from q) + 1 A record 198.51.100.7
+        val resp = q.clone().also { it[0] = 0x12; it[6] = 0x00; it[7] = 0x01 } + byteArrayOf(
+            0xC0.toByte(), 0x0C, // name pointer
+            0x00, 0x01, // A
+            0x00, 0x01, // IN
+            0x00, 0x00, 0x00, 0x3C, // TTL 60
+            0x00, 0x04, // RDLEN 4
+            198.toByte(), 51, 100, 7,
+        )
+        val addrs = DohDnsResolver.parseDnsResponse(resp)
+        assertEquals(1, addrs.size)
+        assertEquals("198.51.100.7", addrs[0].hostAddress)
+    }
+
+    @Test
+    fun mqttFramingUsesValidPacketTypes() {
+        assertEquals(0x10.toByte(), MqttCarrierTransport.encodeConnect("wc-test")[0])
+        assertEquals(0x82.toByte(), MqttCarrierTransport.encodeSubscribe(1, "whinechat/v1/t")[0])
+        assertEquals(0x30.toByte(), MqttCarrierTransport.encodePublish("whinechat/v1/t", "hi".toByteArray())[0])
+        assertEquals(0xC0.toByte(), MqttCarrierTransport.encodePingReq()[0])
+    }
+
+    @Test
+    fun acousticFskModemRoundTripsShortPayload() {
+        val payload = "WC:abcd:1234:Deniz".toByteArray(Charsets.UTF_8)
+        val pcm = AcousticFskModem.synthesizePcm(payload)
+        val decoded = AcousticFskModem.decodePcm(pcm)
+        assertNotNull(decoded)
+        assertEquals("WC:abcd:1234:Deniz", String(decoded!!, Charsets.UTF_8))
+    }
+
+    @Test
+    fun animatedQrSplitAndReassembleFallbackRoundTrips() {
+        val data = "whinechat-offline-bundle-payload-with-multiple-frames-1234567890".toByteArray()
+        val frames = NativeCryptoBridge.splitQrFrames(data, chunkBytes = 32)
+        assertTrue(frames.size >= 2)
+        val restored = NativeCryptoBridge.reassembleQrFrames(frames.reversed())
+        assertNotNull(restored)
+        assertEquals(String(data), String(restored!!))
+    }
 }

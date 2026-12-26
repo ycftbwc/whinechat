@@ -52,6 +52,7 @@ import com.whinechat.model.CommunityBlocklistEntry
 import com.whinechat.model.IdentityProfile
 import com.whinechat.model.InstanceEntry
 import com.whinechat.model.LinkedDevice
+import com.whinechat.network.UnifiedPushHelper
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -77,6 +78,15 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     totpSecret: String = "",
     myInviteLink: String = "",
+    deviceLinkQr: String = "",
+    unifiedPushStatus: String = "Not registered",
+    onAppLockChange: (Boolean) -> Unit = {},
+    onGenerateDeviceLink: (String) -> Unit = {},
+    onClearDeviceLink: () -> Unit = {},
+    onExportBlocklist: () -> String = { "" },
+    onImportBlocklist: (String) -> Unit = {},
+    onSuggestAppCategories: () -> Unit = {},
+    onVerifySignedBundle: (String, String) -> Unit = { _, _ -> },
     onEnableTotp: (String, String) -> Unit = { _, _ -> },
     onRevealRecovery: (String, (String?) -> Unit) -> Unit = { _, cb -> cb(null) },
     onExportBackup: (String, (String?) -> Unit) -> Unit = { _, cb -> cb(null) },
@@ -101,6 +111,11 @@ fun SettingsScreen(
     var revealedPhrase by remember { mutableStateOf<String?>(null) }
     var backupBlob by remember { mutableStateOf("") }
     var shareQrUrl by remember { mutableStateOf<String?>(null) }
+    var linkPin by remember { mutableStateOf("") }
+    var blocklistImport by remember { mutableStateOf("") }
+    var bundleVerifyJson by remember { mutableStateOf("") }
+    var bundlePinnedKey by remember { mutableStateOf("") }
+    var upNotice by remember { mutableStateOf("") }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -157,12 +172,18 @@ fun SettingsScreen(
                 checked = profile?.maxCensorshipResistance ?: false,
                 onCheckedChange = onMaxResistanceChange,
             )
+            SwitchRow(
+                title = "Require app lock on open",
+                subtitle = "Ask for your password, biometrics, or TOTP before showing chats.",
+                checked = profile?.appLockEnabled ?: false,
+                onCheckedChange = onAppLockChange,
+            )
         }
 
-        // Blocklist / Muted
-        if (blocklist.isNotEmpty()) {
-            ConstellationCard {
-                SectionHeader(title = "Muted and blocked")
+        // Blocklist / Muted + Community export/import
+        ConstellationCard {
+            SectionHeader(title = "Muted and blocked")
+            if (blocklist.isNotEmpty()) {
                 blocklist.forEach { entry ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -175,6 +196,35 @@ fun SettingsScreen(
                         }
                         OutlinedButton(onClick = { onRemoveBlock(entry.id) }) { Text("Remove") }
                     }
+                }
+            }
+            OutlinedTextField(
+                value = blocklistImport,
+                onValueChange = { blocklistImport = it },
+                placeholder = { Text("pubkey|name|reason|muteOnly") },
+                shape = ConstellationShapes.Field,
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 2,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm)) {
+                OutlinedButton(
+                    onClick = {
+                        val exported = onExportBlocklist()
+                        copyText(context, "WhineChat blocklist", exported)
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Copy list")
+                }
+                OutlinedButton(
+                    onClick = {
+                        onImportBlocklist(blocklistImport)
+                        blocklistImport = ""
+                    },
+                    enabled = blocklistImport.isNotBlank(),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Import list")
                 }
             }
         }
@@ -237,6 +287,32 @@ fun SettingsScreen(
                         content = inviteContent,
                         contentDescription = "Offline contact and device linking QR code",
                     )
+                }
+            }
+            OutlinedTextField(
+                value = linkPin,
+                onValueChange = { linkPin = it.filter { c -> c.isDigit() }.take(6) },
+                placeholder = { Text("4–6 digit PIN to link another phone") },
+                singleLine = true,
+                shape = ConstellationShapes.Field,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedButton(
+                onClick = {
+                    if (deviceLinkQr.isBlank()) onGenerateDeviceLink(linkPin) else onClearDeviceLink()
+                },
+                enabled = deviceLinkQr.isNotBlank() || linkPin.length >= 4,
+            ) {
+                Text(if (deviceLinkQr.isBlank()) "Generate device-link QR" else "Hide device-link QR")
+            }
+            if (deviceLinkQr.isNotBlank()) {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    QrCodeImage(content = deviceLinkQr, contentDescription = "Device linking QR code")
+                }
+                OutlinedButton(onClick = { copyText(context, "WhineChat device link", deviceLinkQr) }) {
+                    Icon(ConstellationIcons.Copy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Copy link code")
                 }
             }
         }
@@ -376,6 +452,69 @@ fun SettingsScreen(
                 enabled = importText.isNotBlank(),
             ) {
                 Text("Import on device")
+            }
+            OutlinedButton(onClick = onSuggestAppCategories) {
+                Text("Suggest from installed app categories (local)")
+            }
+        }
+
+        // UnifiedPush distributor setup (no Play Services / FCM)
+        ConstellationCard {
+            SectionHeader(
+                title = "Background push (UnifiedPush)",
+                subtitle = "Status: $unifiedPushStatus",
+            )
+            Text(
+                "Optional wake-up pings through ntfy or Sunup. Zero Google Play Services or FCM.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm)) {
+                OutlinedButton(
+                    onClick = { upNotice = UnifiedPushHelper.registerFirstAvailable(context) },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Register")
+                }
+                OutlinedButton(
+                    onClick = {
+                        UnifiedPushHelper.unregister(context)
+                        upNotice = "Unregistered UnifiedPush."
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Unregister")
+                }
+            }
+            if (upNotice.isNotBlank()) {
+                Text(upNotice, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+
+        // Verify signed update / instance bundle
+        ConstellationCard {
+            SectionHeader(title = "Verify signed update or instance list")
+            OutlinedTextField(
+                value = bundlePinnedKey,
+                onValueChange = { bundlePinnedKey = it },
+                placeholder = { Text("Pinned Ed25519 release pubkey (64 hex)") },
+                singleLine = true,
+                shape = ConstellationShapes.Field,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = bundleVerifyJson,
+                onValueChange = { bundleVerifyJson = it },
+                placeholder = { Text("Paste UpdateManifest or SignedInstanceBundle JSON") },
+                shape = ConstellationShapes.Field,
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 2,
+            )
+            OutlinedButton(
+                onClick = { onVerifySignedBundle(bundleVerifyJson, bundlePinnedKey) },
+                enabled = bundleVerifyJson.isNotBlank() && bundlePinnedKey.trim().length == 64,
+            ) {
+                Text("Verify signature")
             }
         }
 

@@ -17,3 +17,10 @@ zeroize.workspace = true
 rand.workspace = true
 hex.workspace = true
 x25519-dalek.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "erasure_bench"
+harness = false

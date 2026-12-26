@@ -48,6 +48,7 @@ import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.whinechat.designsystem.ConstellationIcons
 import com.whinechat.designsystem.ConstellationSpacing
+import com.whinechat.network.NativeCryptoBridge
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -70,6 +71,8 @@ fun QrScannerDialog(
     }
     val handled = remember { AtomicBoolean(false) }
     val executor = remember { Executors.newSingleThreadExecutor() }
+    val collectedFrames = remember { LinkedHashMap<Int, String>() }
+    var frameProgress by remember { mutableStateOf("") }
 
     val launcher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -159,10 +162,37 @@ fun QrScannerDialog(
                                             analysis.setAnalyzer(executor) { imageProxy ->
                                                 val text = decodeQrFrame(imageProxy, reader)
                                                 imageProxy.close()
-                                                if (!text.isNullOrBlank() && handled.compareAndSet(false, true)) {
-                                                    previewView.post {
-                                                        onDecoded(text)
-                                                        onDismiss()
+                                                if (!text.isNullOrBlank() && !handled.get()) {
+                                                    if (text.startsWith("WCQR:")) {
+                                                        val parts = text.split(':', limit = 4)
+                                                        val idx = parts.getOrNull(1)?.toIntOrNull()
+                                                        val total = parts.getOrNull(2)?.toIntOrNull()
+                                                        if (idx != null && total != null && total > 0) {
+                                                            synchronized(collectedFrames) {
+                                                                collectedFrames[idx] = text
+                                                                val count = collectedFrames.size
+                                                                previewView.post {
+                                                                    frameProgress = "Animated QR: $count / $total frames"
+                                                                }
+                                                                if (count >= total) {
+                                                                    val bytes = NativeCryptoBridge.reassembleQrFrames(
+                                                                        collectedFrames.values.toList(),
+                                                                    )
+                                                                    if (bytes != null && handled.compareAndSet(false, true)) {
+                                                                        val decoded = String(bytes, Charsets.UTF_8)
+                                                                        previewView.post {
+                                                                            onDecoded(decoded)
+                                                                            onDismiss()
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    } else if (handled.compareAndSet(false, true)) {
+                                                        previewView.post {
+                                                            onDecoded(text)
+                                                            onDismiss()
+                                                        }
                                                     }
                                                 }
                                             }
@@ -182,9 +212,9 @@ fun QrScannerDialog(
                         )
                     }
                     Text(
-                        text = "Point your camera at a WhineChat invite, group, or node pairing QR code.",
+                        text = if (frameProgress.isNotBlank()) frameProgress else "Point your camera at a WhineChat invite, group, animated bundle, or node pairing QR code.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (frameProgress.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(ConstellationSpacing.Lg),
                     )
                 }

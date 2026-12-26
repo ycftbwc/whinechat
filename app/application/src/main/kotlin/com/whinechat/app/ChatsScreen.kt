@@ -71,6 +71,10 @@ fun ChatsListScreen(
     onStartChatFromInvite: (String) -> Unit = {},
     onCreateGroup: (String, List<PeerSummary>) -> Unit = { _, _ -> },
     onJoinGroup: (String) -> Unit = {},
+    onExportOfflineBundle: ((String) -> Unit) -> Unit = { cb -> cb("") },
+    onImportOfflineBundle: (String) -> Unit = {},
+    onPlayAcousticCard: () -> Unit = {},
+    onListenAcousticCard: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val requests = threads.filter { it.isPendingRequest }
@@ -79,7 +83,10 @@ fun ChatsListScreen(
     var showNewChatSheet by remember { mutableStateOf(false) }
     var showGroupSheet by remember { mutableStateOf(false) }
     var showMyQrSheet by remember { mutableStateOf(false) }
-    var scannerTarget by remember { mutableStateOf<String?>(null) } // "chat" or "group"
+    var showOfflineTools by remember { mutableStateOf(false) }
+    var useAnimatedQr by remember { mutableStateOf(false) }
+    var bundleText by remember { mutableStateOf("") }
+    var scannerTarget by remember { mutableStateOf<String?>(null) } // "chat", "group", or "bundle"
     var inviteInput by remember { mutableStateOf("") }
     var groupTab by remember { mutableIntStateOf(0) } // 0=Create, 1=Join
     var groupTitle by remember { mutableStateOf("") }
@@ -138,6 +145,17 @@ fun ChatsListScreen(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("New / Join group", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+            }
+        }
+
+        item {
+            OutlinedButton(
+                onClick = { showOfflineTools = true },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(ConstellationIcons.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Offline tools (.wcbundle, Animated QR, Audio)")
             }
         }
 
@@ -435,7 +453,17 @@ fun ChatsListScreen(
             ) {
                 Text("My invite card", style = MaterialTheme.typography.headlineSmall)
                 if (myInviteLink.isNotBlank()) {
-                    QrCodeImage(content = myInviteLink, contentDescription = "My WhineChat invite QR code")
+                    if (useAnimatedQr) {
+                        AnimatedQrCode(
+                            payloadText = myInviteLink,
+                            contentDescription = "Animated WhineChat invite QR code",
+                        )
+                    } else {
+                        QrCodeImage(content = myInviteLink, contentDescription = "My WhineChat invite QR code")
+                    }
+                    OutlinedButton(onClick = { useAnimatedQr = !useAnimatedQr }) {
+                        Text(if (useAnimatedQr) "Switch to single QR" else "Switch to animated multi-frame QR")
+                    }
                     Text(
                         text = myInviteLink,
                         style = MaterialTheme.typography.labelSmall,
@@ -463,11 +491,96 @@ fun ChatsListScreen(
         }
     }
 
+    if (showOfflineTools) {
+        ModalBottomSheet(
+            onDismissRequest = { showOfflineTools = false },
+            shape = ConstellationShapes.Sheet,
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = ConstellationSpacing.ScreenMargin, vertical = ConstellationSpacing.Md),
+                verticalArrangement = Arrangement.spacedBy(ConstellationSpacing.Md),
+            ) {
+                Text("Offline transfer tools", style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    "Move contacts or encrypted envelopes across phones with zero internet or radio.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm)) {
+                    OutlinedButton(
+                        onClick = { onExportOfflineBundle { bundleText = it } },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Export .wcbundle")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showOfflineTools = false
+                            scannerTarget = "bundle"
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Scan anim. QR")
+                    }
+                }
+                OutlinedTextField(
+                    value = bundleText,
+                    onValueChange = { bundleText = it },
+                    placeholder = { Text("Paste .wcbundle lines here") },
+                    shape = ConstellationShapes.Field,
+                    modifier = Modifier.fillMaxWidth(),
+                    maxLines = 4,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm)) {
+                    OutlinedButton(
+                        onClick = { copyToClipboard(context, "WhineChat bundle", bundleText) },
+                        enabled = bundleText.isNotBlank(),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Copy")
+                    }
+                    Button(
+                        onClick = {
+                            onImportOfflineBundle(bundleText)
+                            bundleText = ""
+                            showOfflineTools = false
+                        },
+                        enabled = bundleText.isNotBlank(),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Import")
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm)) {
+                    OutlinedButton(onClick = onPlayAcousticCard, modifier = Modifier.weight(1f)) {
+                        Text("Play audio card")
+                    }
+                    OutlinedButton(onClick = onListenAcousticCard, modifier = Modifier.weight(1f)) {
+                        Text("Listen audio")
+                    }
+                }
+                Spacer(modifier = Modifier.height(ConstellationSpacing.Lg))
+            }
+        }
+    }
+
     scannerTarget?.let { target ->
         QrScannerDialog(
-            title = if (target == "group") "Scan group QR" else "Scan friend invite QR",
+            title = when (target) {
+                "group" -> "Scan group QR"
+                "bundle" -> "Scan animated QR bundle"
+                else -> "Scan friend invite QR"
+            },
             onDecoded = { scanned ->
-                if (target == "group") onJoinGroup(scanned) else onStartChatFromInvite(scanned)
+                when (target) {
+                    "group" -> onJoinGroup(scanned)
+                    "bundle" -> onImportOfflineBundle(scanned)
+                    else -> onStartChatFromInvite(scanned)
+                }
             },
             onDismiss = { scannerTarget = null },
         )

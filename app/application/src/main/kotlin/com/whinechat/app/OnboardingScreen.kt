@@ -56,6 +56,7 @@ fun OnboardingScreen(
     onFinish: (name: String, password: String, initialTags: List<String>) -> Unit,
     onDedicatedNode: () -> Unit,
     modifier: Modifier = Modifier,
+    onLinkExistingDevice: (rawLink: String, pin: String, localPassword: String) -> Unit = { _, _, _ -> },
 ) {
     val context = LocalContext.current
     var step by remember { mutableIntStateOf(0) }
@@ -65,6 +66,10 @@ fun OnboardingScreen(
     var tagDraft by remember { mutableStateOf("") }
     var addedTags by remember { mutableStateOf(listOf<String>()) }
     var permTick by remember { mutableIntStateOf(0) }
+    var showLinkExisting by remember { mutableStateOf(false) }
+    var linkRaw by remember { mutableStateOf("") }
+    var linkPin by remember { mutableStateOf("") }
+    var showLinkScanner by remember { mutableStateOf(false) }
 
     val permLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
@@ -160,6 +165,48 @@ fun OnboardingScreen(
                         modifier = Modifier.heightIn(min = ConstellationSpacing.MinTouchTarget),
                     ) {
                         Text(stringResource(R.string.onboarding_dedicated_node))
+                    }
+                    TextButton(
+                        onClick = { showLinkExisting = !showLinkExisting },
+                        modifier = Modifier.heightIn(min = ConstellationSpacing.MinTouchTarget),
+                    ) {
+                        Text(if (showLinkExisting) "Hide device linking" else "Link an existing device")
+                    }
+                    if (showLinkExisting) {
+                        ConstellationCard {
+                            Text("Link with another phone", style = MaterialTheme.typography.titleMedium)
+                            OutlinedTextField(
+                                value = linkRaw,
+                                onValueChange = { linkRaw = it },
+                                placeholder = { Text("whinechat://link/...") },
+                                singleLine = true,
+                                shape = ConstellationShapes.Field,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = linkPin,
+                                onValueChange = { linkPin = it.filter { c -> c.isDigit() }.take(6) },
+                                placeholder = { Text("4–6 digit PIN") },
+                                singleLine = true,
+                                shape = ConstellationShapes.Field,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm)) {
+                                OutlinedButton(
+                                    onClick = { showLinkScanner = true },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Scan QR")
+                                }
+                                Button(
+                                    onClick = { onLinkExistingDevice(linkRaw, linkPin, password) },
+                                    enabled = linkRaw.isNotBlank() && linkPin.length >= 4 && password.length >= 6,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Link device")
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -307,5 +354,13 @@ fun OnboardingScreen(
                 }
             }
         }
+    }
+
+    if (showLinkScanner) {
+        QrScannerDialog(
+            title = "Scan device link QR",
+            onDecoded = { scanned -> linkRaw = scanned },
+            onDismiss = { showLinkScanner = false },
+        )
     }
 }

@@ -14,7 +14,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.3.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 authors = ["WhineChat Contributors"]
@@ -75,6 +75,7 @@ rusqlite = { version = "0.34.0", features = ["bundled"] }
 toml = "0.8.22"
 clap = { version = "4.6.10", features = ["derive"] }
 uniffi = "0.29.5"
+qrcode = { version = "0.14.1", default-features = false }
 criterion = "0.5.1"
 
 whinechat-crypto = { path = "core/whinechat-crypto" }

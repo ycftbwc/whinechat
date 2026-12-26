@@ -37,8 +37,10 @@ jobs:
           cargo test -p whinechat-sim --release
           cargo clippy --workspace --all-targets -- -D warnings
           python3 scripts/check_licenses.py
-      - name: Run hardware vs software crypto microbenchmarks
-        run: cargo bench -p whinechat-crypto --bench crypto_bench -- --warm-up-time 1 --measurement-time 2
+      - name: Run hardware vs software crypto and erasure microbenchmarks
+        run: |
+          cargo bench -p whinechat-crypto --bench crypto_bench -- --warm-up-time 1 --measurement-time 2
+          cargo bench -p whinechat-chat --bench erasure_bench -- --warm-up-time 1 --measurement-time 2
       - uses: actions/upload-artifact@v4
         with:
           name: cargo-lock
@@ -63,15 +65,75 @@ jobs:
         run: |
           cargo zigbuild --release -p whinechat-node --target x86_64-unknown-linux-musl
           cargo zigbuild --release -p whinechat-node --target aarch64-unknown-linux-musl
-      - name: Smoke-test Linux binaries (x86_64 native + aarch64 QEMU)
+      - name: Smoke-test Linux binaries and live TCP daemon (x86_64 native + aarch64 QEMU)
         run: |
-          mkdir -p /tmp/wc-x86 /tmp/wc-arm
-          target/x86_64-unknown-linux-musl/release/whinechat-node --data-dir /tmp/wc-x86 --config /tmp/wc-x86/config.toml init
-          target/x86_64-unknown-linux-musl/release/whinechat-node --data-dir /tmp/wc-x86 --config /tmp/wc-x86/config.toml status
-          target/x86_64-unknown-linux-musl/release/whinechat-node --data-dir /tmp/wc-x86 --config /tmp/wc-x86/config.toml pair
-          qemu-aarch64 target/aarch64-unknown-linux-musl/release/whinechat-node --data-dir /tmp/wc-arm --config /tmp/wc-arm/config.toml init
-          qemu-aarch64 target/aarch64-unknown-linux-musl/release/whinechat-node --data-dir /tmp/wc-arm --config /tmp/wc-arm/config.toml status
-          qemu-aarch64 target/aarch64-unknown-linux-musl/release/whinechat-node --data-dir /tmp/wc-arm --config /tmp/wc-arm/config.toml pair
+          set -euo pipefail
+          test_node() {
+            local LABEL="$1"
+            local DIR="$2"
+            local PORT="$3"
+            shift 3
+            mkdir -p "$DIR"
+            cat > "$DIR/config.toml" <<EOF
+          listen_port = $PORT
+          enable_upnp = false
+          auto_update = false
+          max_daily_relay_mb = 64
+          max_mailbox_mb = 16
+          max_active_circuits = 8
+          publish_as_public_bridge = false
+          log_traffic_metadata = false
+          EOF
+            "$@" --data-dir "$DIR" --config "$DIR/config.toml" init
+            local PAIR_OUT
+            PAIR_OUT=$("$@" --data-dir "$DIR" --config "$DIR/config.toml" pair)
+            echo "$PAIR_OUT"
+            local CODE
+            CODE=$(echo "$PAIR_OUT" | sed -n 's/^Offline pairing code: //p' | head -n1)
+            test -n "$CODE"
+            echo "$PAIR_OUT" | grep -q '▀\|▄\|█'
+            "$@" --data-dir "$DIR" --config "$DIR/config.toml" run &
+            local PID=$!
+            python3 - "$PORT" "$CODE" <<'PY'
+          import json, socket, sys, time
+          port = int(sys.argv[1])
+          code = sys.argv[2]
+          def rpc(obj):
+              for attempt in range(50):
+                  try:
+                      with socket.create_connection(("127.0.0.1", port), timeout=3) as s:
+                          s.sendall((json.dumps(obj) + "\n").encode())
+                          data = b""
+                          while not data.endswith(b"\n"):
+                              chunk = s.recv(4096)
+                              if not chunk:
+                                  break
+                              data += chunk
+                          return json.loads(data.decode())
+                  except OSError:
+                      if attempt == 49:
+                          raise
+                      time.sleep(0.2)
+          p = rpc({"op": "ping"})
+          assert p["ok"] and p["version"] == "0.3.0", p
+          pv = rpc({"op": "pair_verify", "code": code, "client_peer_id": "ci-peer-1"})
+          assert pv["ok"] and pv["paired"], pv
+          put = rpc({"op": "mailbox_put", "topic": "topic-ci", "payload": "encrypted-blob-123", "ttl_sec": 3600})
+          assert put["ok"] and put["blobs"] == 1, put
+          fetch = rpc({"op": "mailbox_fetch", "topic": "topic-ci", "since_sec": 0})
+          assert fetch["ok"] and len(fetch["blobs"]) == 1 and fetch["blobs"][0]["payload"] == "encrypted-blob-123", fetch
+          rel = rpc({"op": "relay", "target": "peer-b", "payload": "relay-blob-xyz"})
+          assert rel["ok"], rel
+          print("DAEMON RPC OK", p["node"])
+          PY
+            "$@" --data-dir "$DIR" --config "$DIR/config.toml" status | tee "$DIR/status.txt"
+            grep -q "2 blobs" "$DIR/status.txt"
+            kill -TERM "$PID"
+            wait "$PID"
+            echo "=== $LABEL daemon test passed ==="
+          }
+          test_node "x86_64" /tmp/wc-x86 14001 target/x86_64-unknown-linux-musl/release/whinechat-node
+          test_node "aarch64" /tmp/wc-arm 14002 qemu-aarch64 target/aarch64-unknown-linux-musl/release/whinechat-node
           ls -lh target/*/release/whinechat-node
       - uses: actions/upload-artifact@v4
         with:

@@ -5,6 +5,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -30,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.whinechat.designsystem.ConstellationCard
@@ -38,6 +41,7 @@ import com.whinechat.designsystem.ConstellationSpacing
 import com.whinechat.designsystem.ConstellationTheme
 import com.whinechat.designsystem.MeshModeSlider
 import com.whinechat.designsystem.MetricCell
+import com.whinechat.model.ForcedTransportMode
 import com.whinechat.model.MeshMode
 import com.whinechat.model.NetworkSnapshot
 import com.whinechat.model.NodeTier
@@ -52,8 +56,10 @@ fun NetworkScreen(
     onUpgradeFullNode: () -> Unit,
     onDowngradeHelper: () -> Unit,
     modifier: Modifier = Modifier,
+    onForcedTransportChange: (ForcedTransportMode) -> Unit = {},
     onPermissionsChanged: () -> Unit = {},
 ) {
+    val context = LocalContext.current
     var showTechDetails by remember { mutableStateOf(false) }
     var showFullNodeConfirm by remember { mutableStateOf(false) }
     var showPortForwardWizard by remember { mutableStateOf(false) }
@@ -191,6 +197,19 @@ fun NetworkScreen(
                 MetricCell("Hops reached", snapshot.maxHopsSeen.toString(), Modifier.weight(1f))
                 MetricCell("Relays live", snapshot.internetBridgesKnown.toString(), Modifier.weight(1f))
             }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Md)) {
+                MetricCell("Carried", snapshot.messagesCarriedForOthers.toString(), Modifier.weight(1f))
+                MetricCell("Pool blobs", snapshot.bundlePoolCount.toString(), Modifier.weight(1f))
+                MetricCell("Outbox", snapshot.outboxPendingCount.toString(), Modifier.weight(1f))
+            }
+            Text(
+                text = "Helped today: ${formatBytes(snapshot.helperBytesToday)} · Est. battery: ${"%.1f".format(snapshot.meshBatteryEstimatePct)}% / day",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(onClick = { requestBatteryExemption(context) }) {
+                Text("Allow unrestricted background battery")
+            }
         }
 
         // Full node opt-in / downgrade card (never nags).
@@ -282,9 +301,29 @@ fun NetworkScreen(
                         Text(snapshot.coreInfo, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Text(
-                        text = "Escalation stage: ${snapshot.escalationStage} / 5 · NAT: ${snapshot.reachability.name}",
+                        text = "Escalation stage: ${snapshot.escalationStage} / 5 · Blocking: ${snapshot.blockingSummary} · NAT: ${snapshot.reachability.name}",
                         style = MaterialTheme.typography.labelSmall,
                     )
+                    Text(
+                        text = "UnifiedPush: ${snapshot.unifiedPushStatus}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text("Preferred transport", style = MaterialTheme.typography.labelSmall)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Xs),
+                    ) {
+                        ForcedTransportMode.entries.forEach { fm ->
+                            FilterChip(
+                                selected = snapshot.forcedTransport == fm,
+                                onClick = { onForcedTransportChange(fm) },
+                                label = { Text(fm.label) },
+                            )
+                        }
+                    }
                     if (snapshot.externalAddress.isNotBlank()) {
                         Text("External address: ${snapshot.externalAddress}", style = MaterialTheme.typography.labelSmall)
                     }

@@ -19,10 +19,12 @@ import com.whinechat.model.ChatThread
 import com.whinechat.model.CoarseLocation
 import com.whinechat.model.CommunityBlocklistEntry
 import com.whinechat.model.DeliveryState
+import com.whinechat.model.ForcedTransportMode
 import com.whinechat.model.IdentityProfile
 import com.whinechat.model.InstanceEntry
 import com.whinechat.model.LinkedDevice
 import com.whinechat.model.LiveStatus
+import com.whinechat.model.MatchExplanation
 import com.whinechat.model.MeshMode
 import com.whinechat.model.NetworkSnapshot
 import com.whinechat.model.PassiveSignalItem
@@ -34,6 +36,7 @@ import com.whinechat.network.BundledInstancesLoader
 import com.whinechat.network.InviteCodec
 import com.whinechat.network.NativeCryptoBridge
 import com.whinechat.network.ParsedInvite
+import com.whinechat.network.RustBackedEngine
 import com.whinechat.network.WhineChatEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -129,7 +132,20 @@ class MainViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val networkSnapshot: StateFlow<NetworkSnapshot> = engine.networkSnapshot
-    val discoveredPeers: StateFlow<List<PeerSummary>> = engine.discoveredPeers
+    val discoveredPeers: StateFlow<List<PeerSummary>> = combine(engine.discoveredPeers, tags) { rawPeers, myTags ->
+        val myKeys = myTags.associateBy { it.canonicalKey }
+        rawPeers.map { peer ->
+            val shared = peer.tags.filter { myKeys.containsKey(it.trim().lowercase()) }
+            val score = (shared.size * 1.5f) + (if (peer.isNearbyRadio) 1.0f else 0.2f)
+            peer.copy(
+                matchExplanation = MatchExplanation(
+                    sharedTags = shared,
+                    coarseDistanceLabel = peer.coarseLocationLabel,
+                    score = score,
+                ),
+            )
+        }.sortedByDescending { it.matchExplanation.score }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _totpSecret = MutableStateFlow("")
     val totpSecret: StateFlow<String> = _totpSecret.asStateFlow()
@@ -137,12 +153,36 @@ class MainViewModel(
     private val _myInviteLink = MutableStateFlow("")
     val myInviteLink: StateFlow<String> = _myInviteLink.asStateFlow()
 
+    private val _deviceLinkQr = MutableStateFlow("")
+    val deviceLinkQr: StateFlow<String> = _deviceLinkQr.asStateFlow()
+
+    private val _pendingDeepLink = MutableStateFlow<String?>(null)
+
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
     init {
+        identityRepo.argon2Hasher = { pw, salt -> NativeCryptoBridge.argon2idHashHex(pw, salt) }
+        (engine as? RustBackedEngine)?.let { re ->
+            re.onRatchetSessionChanged = { peerKey, sessJson ->
+                viewModelScope.launch { identityRepo.saveRatchetSession(peerKey, sessJson) }
+            }
+            re.onRevocationReceived = { revokedKey, reason ->
+                viewModelScope.launch {
+                    db.deviceDao().revoke(revokedKey)
+                    _statusBanner.value = "Device revocation received ($reason)."
+                }
+            }
+            re.onUnifiedPushEndpointChanged = { url ->
+                viewModelScope.launch { identityRepo.saveUnifiedPushEndpoint(url) }
+            }
+        }
         viewModelScope.launch {
             seedBundledInstancesIfEmpty()
+            (engine as? RustBackedEngine)?.let { re ->
+                re.loadPersistedRatchetSessions(identityRepo.loadRatchetSessions())
+                re.loadPairedNodes(identityRepo.loadPairedNodes())
+            }
             engine.start()
             refreshPassiveSignals()
             _totpSecret.value = identityRepo.getOrCreateTotpSecret { NativeCryptoBridge.generateTotpSecretBase32() }
@@ -192,8 +232,9 @@ class MainViewModel(
                             peerOrGroupKeyHex = storedRef,
                             title = existing?.title ?: inc.threadTitle,
                             isGroup = inc.isGroup,
-                            isPendingRequest = false,
-                            requestReason = existing?.requestReason.orEmpty(),
+                            isPendingRequest = existing?.isPendingRequest ?: (!inc.isGroup),
+                            requestReason = existing?.requestReason?.ifBlank { "Message request via ${inc.transportLabel}" }
+                                ?: "Message request via ${inc.transportLabel}",
                             memberCount = existing?.memberCount ?: 2,
                             lastMessagePreview = inc.body,
                             lastMessageState = DeliveryState.DELIVERED.name,
@@ -294,6 +335,202 @@ class MainViewModel(
             identityRepo.enableDedicatedNodeMode()
             engine.refreshPermissionsAndTransports()
             engine.requestFullNodeUpgrade()
+        }
+    }
+
+    fun exitDedicatedNodeMode() {
+        viewModelScope.launch {
+            identityRepo.disableDedicatedNodeMode()
+            _statusBanner.value = "Switched back to personal phone mode."
+        }
+    }
+
+    fun cycleAvatarSeed() {
+        viewModelScope.launch {
+            identityRepo.updateProfile { it.copy(avatarSeed = (it.avatarSeed + 1) % 6) }
+        }
+    }
+
+    fun setAppLockEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            identityRepo.updateProfile { it.copy(appLockEnabled = enabled) }
+            _statusBanner.value = if (enabled) "App lock enabled." else "App lock disabled."
+        }
+    }
+
+    fun verifyUnlockPassword(password: String, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            onResult(identityRepo.verifyPassword(password))
+        }
+    }
+
+    fun verifyUnlockTotp(code: String): Boolean {
+        val secret = _totpSecret.value
+        return secret.isNotBlank() && NativeCryptoBridge.verifyTotp(secret, code)
+    }
+
+    fun setForcedTransport(mode: ForcedTransportMode) {
+        viewModelScope.launch {
+            engine.setForcedTransport(mode)
+            _statusBanner.value = "Transport preference: ${mode.label}."
+        }
+    }
+
+    fun generateDeviceLinkQr(pin: String) {
+        viewModelScope.launch {
+            val cleanPin = pin.filter { it.isDigit() }.take(6)
+            val me = profile.value ?: return@launch
+            if (cleanPin.length < 4) {
+                _statusBanner.value = "Enter a 4 to 6 digit linking PIN."
+                return@launch
+            }
+            val seed = identityRepo.getOrCreateSeedHex()
+            _deviceLinkQr.value = InviteCodec.encodeDeviceLink(seed, cleanPin, me.displayName)
+        }
+    }
+
+    fun clearDeviceLinkQr() {
+        _deviceLinkQr.value = ""
+    }
+
+    fun linkExistingDevice(rawLink: String, enteredPin: String, localPassword: String) {
+        val parsed = InviteCodec.parse(rawLink)
+        if (parsed !is ParsedInvite.DeviceLink) {
+            _statusBanner.value = "Paste or scan a valid whinechat://link/ code."
+            return
+        }
+        if (parsed.pin != enteredPin.trim()) {
+            _statusBanner.value = "Linking PIN didn't match."
+            return
+        }
+        viewModelScope.launch {
+            val nativeId = NativeCryptoBridge.deriveIdentityFromSeed(parsed.seedHex)
+            val created = identityRepo.registerIdentity(
+                displayName = parsed.displayName,
+                password = localPassword,
+                seedHexOverride = parsed.seedHex,
+                ed25519HexOverride = nativeId?.ed25519PubHex,
+                x25519HexOverride = nativeId?.x25519PubHex,
+                fingerprintOverride = nativeId?.shortFingerprint,
+            )
+            db.deviceDao().upsert(
+                LinkedDeviceEntity(
+                    deviceId = created.shortFingerprint,
+                    name = "Linked phone",
+                    platform = "Android",
+                    isCurrent = true,
+                    isNodeOnly = false,
+                    isOnline = true,
+                    isRevoked = false,
+                    lastSeenEpochSec = System.currentTimeMillis() / 1000L,
+                ),
+            )
+            _statusBanner.value = "Device linked to ${created.handle}."
+        }
+    }
+
+    fun handleIncomingDeepLink(url: String) {
+        if (url.isBlank()) return
+        if (isOnboarded.value != true) {
+            _pendingDeepLink.value = url
+            return
+        }
+        when (InviteCodec.parse(url)) {
+            is ParsedInvite.ContactCard, is ParsedInvite.LanPeer -> startChatFromInput(url) {}
+            is ParsedInvite.GroupInvite -> joinGroupFromInput(url) {}
+            is ParsedInvite.NodePairing -> pairNode(url)
+            else -> _statusBanner.value = "Opened unrecognized WhineChat link."
+        }
+    }
+
+    fun consumePendingDeepLinkIfAny() {
+        val url = _pendingDeepLink.value ?: return
+        _pendingDeepLink.value = null
+        handleIncomingDeepLink(url)
+    }
+
+    fun invitePeerToExistingGroup(peer: PeerSummary, groupThread: ChatThread) {
+        viewModelScope.launch {
+            val invite = buildInviteForThread(groupThread) ?: return@launch
+            val dmThreadId = createChatRequest(peer)
+            sendMessage(dmThreadId, "Join my WhineChat group \"${groupThread.title}\": $invite")
+            _statusBanner.value = "Sent invite to ${peer.displayName}."
+        }
+    }
+
+    fun exportOfflineBundleText(onResult: (String) -> Unit) {
+        viewModelScope.launch { onResult(engine.exportSignedPeerBundle()) }
+    }
+
+    fun importOfflineBundleText(text: String) {
+        viewModelScope.launch {
+            val n = engine.importOfflineBundle(text)
+            _statusBanner.value = if (n > 0) "Imported $n offline item(s)." else "No valid offline items found."
+        }
+    }
+
+    fun exportBlocklistJson(): String {
+        return blocklist.value.joinToString("\n") { "${it.peerKeyHex}|${it.name}|${it.reason}|${it.isMutedOnly}" }
+    }
+
+    fun importBlocklistText(raw: String) {
+        viewModelScope.launch {
+            var count = 0
+            raw.lines().map { it.trim() }.filter { it.isNotEmpty() }.forEach { line ->
+                val parts = line.split('|', limit = 4)
+                val pk = parts[0].trim()
+                if (pk.length >= 16) {
+                    db.blocklistDao().upsert(
+                        BlocklistEntity(
+                            id = pk.take(16),
+                            name = parts.getOrNull(1)?.ifBlank { "Peer" } ?: "Peer",
+                            peerKeyHex = pk,
+                            reason = parts.getOrNull(2)?.ifBlank { "Imported list" } ?: "Imported list",
+                            isMutedOnly = parts.getOrNull(3)?.toBooleanStrictOrNull() ?: false,
+                            source = "Community import",
+                        ),
+                    )
+                    count += 1
+                }
+            }
+            _statusBanner.value = if (count > 0) "Imported $count blocklist entries." else "No valid blocklist lines found."
+        }
+    }
+
+    fun suggestTagsFromInstalledApps() {
+        viewModelScope.launch {
+            val suggested = signalReader.suggestCategoriesFromInstalledApps()
+            if (suggested.isEmpty()) {
+                _statusBanner.value = "No category suggestions found on this device."
+            } else {
+                suggested.forEach { addTagInternal(it, "app-category") }
+                _statusBanner.value = "Added local category suggestions: ${suggested.joinToString(", ")}"
+            }
+        }
+    }
+
+    fun verifySignedBundle(bundleJson: String, pinnedPubHex: String) {
+        val okManifest = NativeCryptoBridge.verifyUpdateManifestJson(bundleJson, pinnedPubHex)
+        val okInstances = NativeCryptoBridge.verifyInstanceBundleJson(bundleJson, pinnedPubHex)
+        _statusBanner.value = when {
+            okManifest -> "Verified signed update manifest."
+            okInstances -> "Verified signed instance list bundle."
+            else -> "Signature check failed (or requires native Rust core)."
+        }
+    }
+
+    fun playAcousticCard() {
+        viewModelScope.launch {
+            val ok = engine.playAcousticCard()
+            _statusBanner.value = if (ok) "Played acoustic contact tone." else "Could not play audio tone."
+        }
+    }
+
+    fun listenAcousticCard() {
+        viewModelScope.launch {
+            _statusBanner.value = "Listening for 5 seconds…"
+            val text = engine.listenAcousticCard()
+            _statusBanner.value = if (!text.isNullOrBlank()) "Heard offline card: $text" else "No acoustic card detected."
         }
     }
 
@@ -636,7 +873,11 @@ class MainViewModel(
     }
 
     fun revokeDevice(deviceId: String) {
-        viewModelScope.launch { db.deviceDao().revoke(deviceId) }
+        viewModelScope.launch {
+            db.deviceDao().revoke(deviceId)
+            engine.broadcastRevocation(deviceId, "revoked_by_owner")
+            _statusBanner.value = "Revoked device and broadcast signed tombstone."
+        }
     }
 
     fun pairNode(code: String) {
@@ -644,6 +885,10 @@ class MainViewModel(
             val res = engine.pairNodeByCode(code)
             _statusBanner.value = res.fold(onSuccess = { it }, onFailure = { it.message ?: "Pairing failed" })
             if (res.isSuccess) {
+                val parsed = InviteCodec.parse(code) as? ParsedInvite.NodePairing
+                if (parsed != null && !parsed.host.isNullOrBlank()) {
+                    identityRepo.savePairedNode(parsed.code, "${parsed.host}:${parsed.port}")
+                }
                 db.deviceDao().upsert(
                     LinkedDeviceEntity(
                         deviceId = "node-${code.take(6)}",
@@ -651,7 +896,7 @@ class MainViewModel(
                         platform = "Linux",
                         isCurrent = false,
                         isNodeOnly = true,
-                        isOnline = false,
+                        isOnline = true,
                         isRevoked = false,
                         lastSeenEpochSec = System.currentTimeMillis() / 1000L,
                     ),

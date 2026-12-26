@@ -32,7 +32,7 @@ pub struct OverlayConfig {
 impl Default for OverlayConfig {
     fn default() -> Self {
         Self {
-            agent_version: "whinechat/0.1.0".to_string(),
+            agent_version: "whinechat/0.3.0".to_string(),
             idle_timeout_sec: 45,
             dht_server_mode: false,
         }

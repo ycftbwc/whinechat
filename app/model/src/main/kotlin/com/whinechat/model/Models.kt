@@ -227,12 +227,22 @@ data class TransportStatusItem(
 )
 
 @Serializable
+enum class ForcedTransportMode(val label: String) {
+    AUTO("Auto"),
+    LOCAL_ONLY("Local only"),
+    NOSTR("Nostr"),
+    NTFY_DOH("ntfy + DoH"),
+    TOR_SOCKS5("Tor"),
+}
+
+@Serializable
 data class NetworkSnapshot(
     val plainStatusSentence: String = "Ready locally. Waiting for nearby peers or internet.",
     val isOnline: Boolean = false,
     val meshMode: MeshMode = MeshMode.DEFAULT,
     val nodeTier: NodeTier = NodeTier.HELPER,
     val reachability: ReachabilityClass = ReachabilityClass.UNKNOWN,
+    val forcedTransport: ForcedTransportMode = ForcedTransportMode.AUTO,
     val nearbyPeers: Int = 0,
     val maxHopsSeen: Int = 0,
     val internetBridgesKnown: Int = 0,
@@ -252,6 +262,10 @@ data class NetworkSnapshot(
     val missingPermissions: List<String> = emptyList(),
     val externalAddress: String = "",
     val localListenAddress: String = "",
+    val unifiedPushStatus: String = "Not registered",
+    val outboxPendingCount: Int = 0,
+    val bundlePoolCount: Int = 0,
+    val bundlePoolBytes: Long = 0L,
     val coreInfo: String = "",
     val transports: List<TransportStatusItem> = emptyList(),
 )

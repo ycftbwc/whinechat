@@ -25,3 +25,4 @@ sha2.workspace = true
 hkdf.workspace = true
 x25519-dalek.workspace = true
 parking_lot.workspace = true
+tokio.workspace = true

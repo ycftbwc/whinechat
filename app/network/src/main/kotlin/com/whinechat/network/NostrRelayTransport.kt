@@ -19,6 +19,8 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -35,11 +37,35 @@ class NostrRelayTransport(
     private val onStatusChanged: (connectedCount: Int, totalTarget: Int, latencyMs: Int, note: String) -> Unit,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
-    private val client = OkHttpClient.Builder()
+
+    private fun buildClient(doh: Boolean, tor: Boolean): OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .pingInterval(30, TimeUnit.SECONDS)
+        .apply {
+            if (doh) dns(DohDnsResolver())
+            if (tor) proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", 9050)))
+        }
         .build()
+
+    @Volatile private var activeDoh: Boolean = false
+    @Volatile private var activeTor: Boolean = false
+    @Volatile private var client: OkHttpClient = buildClient(doh = false, tor = false)
+
+    fun configureRouting(doh: Boolean, tor: Boolean) {
+        if (doh != activeDoh || tor != activeTor) {
+            activeDoh = doh
+            activeTor = tor
+            client = buildClient(doh, tor)
+            if (poolUrls.isNotEmpty()) {
+                val urls = poolUrls
+                stop()
+                poolUrls = urls
+                val target = targetCount.get().coerceAtMost(urls.size)
+                urls.take(target).forEach { connectRelay(it) }
+            }
+        }
+    }
 
     private val sockets = ConcurrentHashMap<String, WebSocket>()
     private val latencies = ConcurrentHashMap<String, Int>()

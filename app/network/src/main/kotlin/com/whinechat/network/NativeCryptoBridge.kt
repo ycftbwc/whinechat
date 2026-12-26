@@ -17,6 +17,28 @@ data class DerivedNativeIdentity(
     val shortFingerprint: String,
 )
 
+data class CoreDutyCycleResult(
+    val scanIntervalSec: Int,
+    val scanWindowMs: Int,
+    val advertiseIntervalMs: Int,
+    val useHardwarePendingIntent: Boolean,
+    val allowWifiUpgrade: Boolean,
+    val estWakeupsPerHour: Int,
+    val estBatteryPctPerDay: Float,
+)
+
+data class CoreRatchetStep(
+    val sessionJson: String,
+    val payloadJson: String,
+    val plaintext: String,
+)
+
+data class CoreEscalationStatus(
+    val stage: Int,
+    val blockingClass: String,
+    val plainStatus: String,
+)
+
 /**
  * Clean reflection facade over UniFFI-generated `uniffi.whinechat_ffi` exports,
  * with safe JVM/Android fallbacks so unit tests and environments without `.so`
@@ -172,14 +194,313 @@ object NativeCryptoBridge {
                     "buildBleBeaconHex",
                     String::class.java,
                     Long::class.javaPrimitiveType,
-                    Byte::class.javaPrimitiveType,
-                    Byte::class.javaPrimitiveType,
-                ).invoke(null, seedHex, epochSlot, caps.toByte(), hopHint.toByte()) as? String
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                ).invoke(null, seedHex, epochSlot, caps, hopHint) as? String
             }.getOrNull()
             if (!res.isNullOrBlank()) return res
         }
         val d = MessageDigest.getInstance("SHA-256").digest("$seedHex:$epochSlot:$caps:$hopHint".toByteArray())
         return d.take(16).joinToString("") { "%02x".format(it) }
+    }
+
+    fun argon2idHashHex(password: String, saltHex: String): String {
+        val cls = ffiClass
+        if (cls != null) {
+            val res = runCatching {
+                cls.getMethod("argon2idHashHex", String::class.java, String::class.java)
+                    .invoke(null, password, saltHex) as? String
+            }.getOrNull()
+            if (!res.isNullOrBlank()) return res
+        }
+        val d = MessageDigest.getInstance("SHA-256").digest("wc-fallback:$saltHex:$password".toByteArray())
+        return d.joinToString("") { "%02x".format(it) }
+    }
+
+    fun ed25519SignHex(seedHex: String, messageHex: String): String {
+        val cls = ffiClass ?: return ""
+        return runCatching {
+            cls.getMethod("ed25519SignHex", String::class.java, String::class.java)
+                .invoke(null, seedHex, messageHex) as? String ?: ""
+        }.getOrDefault("")
+    }
+
+    fun ed25519VerifyHex(pubkeyHex: String, messageHex: String, signatureHex: String): Boolean {
+        val cls = ffiClass ?: return false
+        return runCatching {
+            cls.getMethod("ed25519VerifyHex", String::class.java, String::class.java, String::class.java)
+                .invoke(null, pubkeyHex, messageHex, signatureHex) as? Boolean ?: false
+        }.getOrDefault(false)
+    }
+
+    fun ratchetInitAliceJson(sharedSecretHex: String, bobDhPubHex: String): String {
+        val cls = ffiClass ?: return ""
+        return runCatching {
+            cls.getMethod("ratchetInitAliceJson", String::class.java, String::class.java)
+                .invoke(null, sharedSecretHex, bobDhPubHex) as? String ?: ""
+        }.getOrDefault("")
+    }
+
+    fun ratchetInitBobJson(sharedSecretHex: String, bobDhSecretHex: String): String {
+        val cls = ffiClass ?: return ""
+        return runCatching {
+            cls.getMethod("ratchetInitBobJson", String::class.java, String::class.java)
+                .invoke(null, sharedSecretHex, bobDhSecretHex) as? String ?: ""
+        }.getOrDefault("")
+    }
+
+    fun ratchetEncryptJson(sessionJson: String, plaintext: String, aad: String): CoreRatchetStep? {
+        val cls = ffiClass ?: return null
+        return runCatching {
+            val rec = cls.getMethod("ratchetEncryptJson", String::class.java, String::class.java, String::class.java)
+                .invoke(null, sessionJson, plaintext, aad) ?: return null
+            val rc = rec.javaClass
+            CoreRatchetStep(
+                sessionJson = rc.getMethod("getSessionJson").invoke(rec) as String,
+                payloadJson = rc.getMethod("getPayloadJson").invoke(rec) as String,
+                plaintext = rc.getMethod("getPlaintext").invoke(rec) as String,
+            )
+        }.getOrNull()
+    }
+
+    fun ratchetDecryptJson(sessionJson: String, messageJson: String, aad: String): CoreRatchetStep? {
+        val cls = ffiClass ?: return null
+        return runCatching {
+            val rec = cls.getMethod("ratchetDecryptJson", String::class.java, String::class.java, String::class.java)
+                .invoke(null, sessionJson, messageJson, aad) ?: return null
+            val rc = rec.javaClass
+            CoreRatchetStep(
+                sessionJson = rc.getMethod("getSessionJson").invoke(rec) as String,
+                payloadJson = rc.getMethod("getPayloadJson").invoke(rec) as String,
+                plaintext = rc.getMethod("getPlaintext").invoke(rec) as String,
+            )
+        }.getOrNull()
+    }
+
+    fun computeMeshDutyCycle(
+        modeIndex: Int,
+        screenOn: Boolean,
+        charging: Boolean,
+        onUnmeteredWifi: Boolean,
+        batteryPct: Int,
+        batterySaver: Boolean,
+        movingRecently: Boolean,
+        neighborCount: Int,
+    ): CoreDutyCycleResult {
+        val cls = ffiClass
+        if (cls != null) {
+            val res = runCatching {
+                val rec = cls.getMethod(
+                    "computeMeshDutyCycle",
+                    Int::class.javaPrimitiveType,
+                    Boolean::class.javaPrimitiveType,
+                    Boolean::class.javaPrimitiveType,
+                    Boolean::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                    Boolean::class.javaPrimitiveType,
+                    Boolean::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                ).invoke(
+                    null,
+                    modeIndex,
+                    screenOn,
+                    charging,
+                    onUnmeteredWifi,
+                    batteryPct.coerceIn(0, 100),
+                    batterySaver,
+                    movingRecently,
+                    neighborCount.coerceIn(0, 32000),
+                ) ?: return@runCatching null
+                val rc = rec.javaClass
+                CoreDutyCycleResult(
+                    scanIntervalSec = (rc.getMethod("getScanIntervalSec").invoke(rec) as Number).toInt(),
+                    scanWindowMs = (rc.getMethod("getScanWindowMs").invoke(rec) as Number).toInt(),
+                    advertiseIntervalMs = (rc.getMethod("getAdvertiseIntervalMs").invoke(rec) as Number).toInt(),
+                    useHardwarePendingIntent = rc.getMethod("getUseHardwarePendingIntent").invoke(rec) as Boolean,
+                    allowWifiUpgrade = rc.getMethod("getAllowWifiUpgrade").invoke(rec) as Boolean,
+                    estWakeupsPerHour = (rc.getMethod("getEstWakeupsPerHour").invoke(rec) as Number).toInt(),
+                    estBatteryPctPerDay = (rc.getMethod("getEstBatteryPctPerDay").invoke(rec) as Number).toFloat(),
+                )
+            }.getOrNull()
+            if (res != null) return res
+        }
+        val estPct = when (modeIndex) {
+            0 -> 0f
+            1 -> 0.3f
+            3 -> if (movingRecently) 4.2f else 2.8f
+            else -> if (movingRecently) 1.4f else 0.9f
+        }
+        return CoreDutyCycleResult(
+            scanIntervalSec = if (movingRecently) 15 else 60,
+            scanWindowMs = if (screenOn) 2500 else 1000,
+            advertiseIntervalMs = 1000,
+            useHardwarePendingIntent = !screenOn,
+            allowWifiUpgrade = charging && onUnmeteredWifi,
+            estWakeupsPerHour = if (movingRecently) 24 else 8,
+            estBatteryPctPerDay = estPct,
+        )
+    }
+
+    fun classifyAndEscalate(
+        dnsMismatch: Int,
+        tcpSynDrop: Int,
+        tlsRst: Int,
+        udpDropTcpOk: Int,
+        throughputCliff: Boolean,
+        allEgressDead: Boolean,
+        isHelperMobile: Boolean,
+        activeOrChargingWifi: Boolean,
+        maxResistance: Boolean,
+    ): CoreEscalationStatus {
+        val cls = ffiClass
+        if (cls != null) {
+            val res = runCatching {
+                val rec = cls.getMethod(
+                    "classifyAndEscalate",
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                    Boolean::class.javaPrimitiveType,
+                    Boolean::class.javaPrimitiveType,
+                    Boolean::class.javaPrimitiveType,
+                    Boolean::class.javaPrimitiveType,
+                    Boolean::class.javaPrimitiveType,
+                ).invoke(
+                    null,
+                    dnsMismatch,
+                    tcpSynDrop,
+                    tlsRst,
+                    udpDropTcpOk,
+                    throughputCliff,
+                    allEgressDead,
+                    isHelperMobile,
+                    activeOrChargingWifi,
+                    maxResistance,
+                ) ?: return@runCatching null
+                val rc = rec.javaClass
+                CoreEscalationStatus(
+                    stage = (rc.getMethod("getStage").invoke(rec) as Number).toInt(),
+                    blockingClass = rc.getMethod("getBlockingClass").invoke(rec) as String,
+                    plainStatus = rc.getMethod("getPlainStatus").invoke(rec) as String,
+                )
+            }.getOrNull()
+            if (res != null) return res
+        }
+        return when {
+            maxResistance -> CoreEscalationStatus(4, "Manual", "Maximum protection mode is active.")
+            allEgressDead -> CoreEscalationStatus(5, "TotalShutdown", "Standard internet looks unavailable; relying on local radio.")
+            dnsMismatch >= 2 -> CoreEscalationStatus(3, "DnsPoisoning", "Standard lookups look interfered with; using encrypted lookups.")
+            tlsRst >= 2 -> CoreEscalationStatus(3, "SniBlocking", "Direct paths are restricted here; using web-shaped carriers.")
+            tcpSynDrop >= 3 -> CoreEscalationStatus(3, "IpBlocking", "Direct connections appear filtered; trying alternate carriers.")
+            udpDropTcpOk >= 2 -> CoreEscalationStatus(2, "ProtocolFingerprinting", "UDP appears blocked; preferring TCP/TLS relays.")
+            else -> CoreEscalationStatus(1, "Healthy", "Connected directly with the lowest battery cost.")
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    fun splitQrFrames(data: ByteArray, chunkBytes: Int = 140): List<String> {
+        val hex = data.joinToString("") { "%02x".format(it) }
+        val cls = ffiClass
+        if (cls != null) {
+            val res = runCatching {
+                cls.getMethod("splitQrFrames", String::class.java, Int::class.javaPrimitiveType)
+                    .invoke(null, hex, chunkBytes) as? List<String>
+            }.getOrNull()
+            if (!res.isNullOrEmpty()) return res
+        }
+        val size = chunkBytes.coerceAtLeast(32)
+        val chunks = data.toList().chunked(size)
+        val total = chunks.size.coerceAtLeast(1)
+        return chunks.mapIndexed { idx, part ->
+            "WCQR:${idx + 1}:$total:${part.joinToString("") { "%02x".format(it) }}"
+        }
+    }
+
+    fun reassembleQrFrames(frames: List<String>): ByteArray? {
+        val cls = ffiClass
+        if (cls != null) {
+            val hex = runCatching {
+                cls.getMethod("reassembleQrFrames", List::class.java)
+                    .invoke(null, frames) as? String
+            }.getOrNull()
+            if (!hex.isNullOrBlank()) return hexToBytes(hex)
+        }
+        val parsed = frames.mapNotNull { f ->
+            val parts = f.split(':', limit = 4)
+            if (parts.size != 4 || parts[0] != "WCQR") return@mapNotNull null
+            val idx = parts[1].toIntOrNull() ?: return@mapNotNull null
+            val total = parts[2].toIntOrNull() ?: return@mapNotNull null
+            val bytes = hexToBytes(parts[3]) ?: return@mapNotNull null
+            Triple(idx, total, bytes)
+        }
+        val expected = parsed.firstOrNull()?.second ?: return null
+        val unique = parsed.distinctBy { it.first }.sortedBy { it.first }
+        if (unique.size != expected) return null
+        val totalLen = unique.sumOf { it.third.size }
+        val out = ByteArray(totalLen)
+        var pos = 0
+        unique.forEach { (_, _, b) ->
+            System.arraycopy(b, 0, out, pos, b.size)
+            pos += b.size
+        }
+        return out
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    fun encodeFskTones(data: ByteArray, baseHz: Int = 1800, stepHz: Int = 120): IntArray {
+        val hex = data.joinToString("") { "%02x".format(it) }
+        val cls = ffiClass
+        if (cls != null) {
+            val res = runCatching {
+                cls.getMethod(
+                    "encodeFskTones",
+                    String::class.java,
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                ).invoke(null, hex, baseHz, stepHz) as? List<Number>
+            }.getOrNull()
+            if (!res.isNullOrEmpty()) return res.map { it.toInt() }.toIntArray()
+        }
+        val out = IntArray(data.size * 2)
+        for (i in data.indices) {
+            val b = data[i].toInt() and 0xFF
+            out[i * 2] = baseHz + (b ushr 4) * stepHz
+            out[i * 2 + 1] = baseHz + (b and 0x0F) * stepHz
+        }
+        return out
+    }
+
+    fun verifyUpdateManifestJson(manifestJson: String, pinnedPubkeyHex: String): Boolean {
+        val cls = ffiClass ?: return false
+        return runCatching {
+            cls.getMethod("verifyUpdateManifestJson", String::class.java, String::class.java)
+                .invoke(null, manifestJson, pinnedPubkeyHex) as? Boolean ?: false
+        }.getOrDefault(false)
+    }
+
+    fun verifyInstanceBundleJson(bundleJson: String, pinnedPubkeyHex: String): Boolean {
+        val cls = ffiClass ?: return false
+        return runCatching {
+            cls.getMethod("verifyInstanceBundleJson", String::class.java, String::class.java)
+                .invoke(null, bundleJson, pinnedPubkeyHex) as? Boolean ?: false
+        }.getOrDefault(false)
+    }
+
+    fun tryUpnpMapBlocking(localPort: Int, leaseSec: Int = 3600): String {
+        val cls = ffiClass ?: return ""
+        return runCatching {
+            cls.getMethod("tryUpnpMapBlocking", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                .invoke(null, localPort, leaseSec) as? String ?: ""
+        }.getOrDefault("")
+    }
+
+    fun tryUpnpUnmapBlocking(localPort: Int): Boolean {
+        val cls = ffiClass ?: return false
+        return runCatching {
+            cls.getMethod("tryUpnpUnmapBlocking", Int::class.javaPrimitiveType)
+                .invoke(null, localPort) as? Boolean ?: false
+        }.getOrDefault(false)
     }
 
     private fun hexToBytes(hex: String): ByteArray? {

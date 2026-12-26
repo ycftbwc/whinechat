@@ -32,6 +32,7 @@ object PermissionHelper {
             list += Manifest.permission.POST_NOTIFICATIONS
         }
         list += Manifest.permission.CAMERA
+        list += Manifest.permission.RECORD_AUDIO
         return list.toTypedArray()
     }
 
@@ -76,6 +77,12 @@ object PermissionHelper {
             label = "Camera (QR scanner)",
             description = "Scan friend invite cards, group QR codes, and Linux node pairing codes.",
             granted = isGranted(context, Manifest.permission.CAMERA),
+        )
+        items += PermissionEntry(
+            permission = Manifest.permission.RECORD_AUDIO,
+            label = "Microphone (audio share)",
+            description = "Optional last-resort offline contact sharing via short audio tones.",
+            granted = isGranted(context, Manifest.permission.RECORD_AUDIO),
         )
         return items
     }

@@ -1,10 +1,14 @@
 package com.whinechat.app
 
+import android.content.Intent
+import android.nfc.NdefMessage
+import android.nfc.NfcAdapter
+import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -35,21 +39,55 @@ import org.koin.androidx.compose.koinViewModel
 
 enum class MainTab { DISCOVER, CHATS, ME, NETWORK }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
+    private var incomingLink = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        incomingLink.value = extractWhineChatLink(intent)
         enableEdgeToEdge()
         setContent {
             ConstellationTheme {
-                WhineChatRoot()
+                WhineChatRoot(
+                    deepLinkUrl = incomingLink.value,
+                    onDeepLinkConsumed = { incomingLink.value = null },
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        extractWhineChatLink(intent)?.let { incomingLink.value = it }
+    }
+
+    private fun extractWhineChatLink(intent: Intent?): String? {
+        if (intent == null) return null
+        intent.dataString?.takeIf { it.startsWith("whinechat://", ignoreCase = true) }?.let { return it }
+        if (intent.action == NfcAdapter.ACTION_NDEF_DISCOVERED) {
+            val rawMsgs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableArrayExtra(NfcAdapter.EXTRA_NDEF_MESSAGES, NdefMessage::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableArrayExtra(NfcAdapter.EXTRA_NDEF_MESSAGES)
+            }
+            val msg = rawMsgs?.firstOrNull() as? NdefMessage ?: return null
+            val record = msg.records.firstOrNull() ?: return null
+            val uri = record.toUri()?.toString()
+            if (!uri.isNullOrBlank() && uri.startsWith("whinechat://", ignoreCase = true)) return uri
+        }
+        return null
     }
 }
 
 @Composable
-fun WhineChatRoot(viewModel: MainViewModel = koinViewModel()) {
+fun WhineChatRoot(
+    viewModel: MainViewModel = koinViewModel(),
+    deepLinkUrl: String? = null,
+    onDeepLinkConsumed: () -> Unit = {},
+) {
     val onboarded by viewModel.isOnboarded.collectAsState()
+    val isDedicatedNode by viewModel.isDedicatedNode.collectAsState()
     val profile by viewModel.profile.collectAsState()
     val tags by viewModel.tags.collectAsState()
     val signals by viewModel.passiveSignals.collectAsState()
@@ -62,13 +100,26 @@ fun WhineChatRoot(viewModel: MainViewModel = koinViewModel()) {
     val banner by viewModel.statusBanner.collectAsState()
     val totpSecret by viewModel.totpSecret.collectAsState()
     val myInviteLink by viewModel.myInviteLink.collectAsState()
+    val deviceLinkQr by viewModel.deviceLinkQr.collectAsState()
 
     var currentTab by remember { mutableStateOf(MainTab.DISCOVER) }
     val tabBackStack = remember { mutableStateListOf<MainTab>() }
     var openSettings by remember { mutableStateOf(false) }
     var openThreadId by remember { mutableStateOf<String?>(null) }
     var discoveryMode by remember { mutableStateOf(DiscoveryMode.SHARED_INTERESTS) }
+    var sessionUnlocked by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(deepLinkUrl) {
+        if (!deepLinkUrl.isNullOrBlank()) {
+            viewModel.handleIncomingDeepLink(deepLinkUrl)
+            onDeepLinkConsumed()
+        }
+    }
+
+    LaunchedEffect(onboarded) {
+        if (onboarded == true) viewModel.consumePendingDeepLinkIfAny()
+    }
 
     fun navigateTab(next: MainTab) {
         if (next != currentTab) {
@@ -104,9 +155,27 @@ fun WhineChatRoot(viewModel: MainViewModel = koinViewModel()) {
                 viewModel.completeOnboarding(name, password, initialTags)
             },
             onDedicatedNode = viewModel::activateDedicatedNodeMode,
+            onLinkExistingDevice = { rawLink, pin, password ->
+                viewModel.linkExistingDevice(rawLink, pin, password)
+            },
         )
 
-        true -> Scaffold(
+        true -> if (isDedicatedNode) {
+            DedicatedNodeScreen(
+                profile = profile,
+                snapshot = snapshot,
+                onRefresh = viewModel::refreshReachability,
+                onSwitchToPersonal = viewModel::exitDedicatedNodeMode,
+            )
+        } else if (profile?.appLockEnabled == true && !sessionUnlocked) {
+            AppLockScreen(
+                handle = profile?.handle ?: "WhineChat",
+                totpEnabled = profile?.totpEnabled == true,
+                onVerifyPassword = viewModel::verifyUnlockPassword,
+                onVerifyTotp = viewModel::verifyUnlockTotp,
+                onUnlocked = { sessionUnlocked = true },
+            )
+        } else Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
             snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -154,18 +223,27 @@ fun WhineChatRoot(viewModel: MainViewModel = koinViewModel()) {
                     dailyCapMb = (snapshot.dailyDataCapBytes / (1024L * 1024L)).toInt().coerceAtLeast(1),
                     totpSecret = totpSecret,
                     myInviteLink = myInviteLink,
+                    deviceLinkQr = deviceLinkQr,
+                    unifiedPushStatus = snapshot.unifiedPushStatus,
                     onBack = { openSettings = false },
                     onGhostModeChange = viewModel::setGhostMode,
                     onNeverFullNodeChange = viewModel::setNeverFullNode,
                     onMaxResistanceChange = viewModel::setMaxCensorshipResistance,
+                    onAppLockChange = viewModel::setAppLockEnabled,
                     onDataCapChange = viewModel::setDailyDataCapMb,
                     onPairNode = viewModel::pairNode,
                     onRevokeDevice = viewModel::revokeDevice,
+                    onGenerateDeviceLink = viewModel::generateDeviceLinkQr,
+                    onClearDeviceLink = viewModel::clearDeviceLinkQr,
                     onAddInstance = viewModel::addUserInstance,
                     onToggleInstance = viewModel::toggleInstance,
                     onRemoveInstance = viewModel::removeInstance,
                     onRemoveBlock = viewModel::removeBlockEntry,
+                    onExportBlocklist = viewModel::exportBlocklistJson,
+                    onImportBlocklist = viewModel::importBlocklistText,
                     onImportTagsText = viewModel::importTagsFromText,
+                    onSuggestAppCategories = viewModel::suggestTagsFromInstalledApps,
+                    onVerifySignedBundle = viewModel::verifySignedBundle,
                     onEnableTotp = viewModel::enableTotp,
                     onRevealRecovery = viewModel::revealRecoveryPhrase,
                     onExportBackup = viewModel::exportBackup,
@@ -196,6 +274,7 @@ fun WhineChatRoot(viewModel: MainViewModel = koinViewModel()) {
                     myHandle = profile?.handle ?: "You",
                     myTags = tags,
                     peers = peers,
+                    existingGroups = threads.filter { it.isGroup },
                     networkSummary = snapshot.plainStatusSentence,
                     mode = discoveryMode,
                     onModeChange = { discoveryMode = it },
@@ -204,6 +283,7 @@ fun WhineChatRoot(viewModel: MainViewModel = koinViewModel()) {
                         navigateTab(MainTab.CHATS)
                         openThreadId = id
                     },
+                    onInvitePeerToGroup = viewModel::invitePeerToExistingGroup,
                     onCreateGroup = { title, members ->
                         viewModel.createGroup(title, members) { newId ->
                             navigateTab(MainTab.CHATS)
@@ -235,6 +315,10 @@ fun WhineChatRoot(viewModel: MainViewModel = koinViewModel()) {
                     onJoinGroup = { raw ->
                         viewModel.joinGroupFromInput(raw) { id -> openThreadId = id }
                     },
+                    onExportOfflineBundle = viewModel::exportOfflineBundleText,
+                    onImportOfflineBundle = viewModel::importOfflineBundleText,
+                    onPlayAcousticCard = viewModel::playAcousticCard,
+                    onListenAcousticCard = viewModel::listenAcousticCard,
                     onOpenDiscover = { navigateTab(MainTab.DISCOVER) },
                     modifier = mod,
                 )
@@ -250,6 +334,7 @@ fun WhineChatRoot(viewModel: MainViewModel = koinViewModel()) {
                     onUpdateLiveStatus = viewModel::updateLiveStatus,
                     onUpdateLocation = viewModel::updateCoarseLocation,
                     onToggleSignal = viewModel::togglePassiveSignal,
+                    onCycleAvatarSeed = viewModel::cycleAvatarSeed,
                     onOpenSettings = { openSettings = true },
                     modifier = mod,
                 )
@@ -258,6 +343,7 @@ fun WhineChatRoot(viewModel: MainViewModel = koinViewModel()) {
                     snapshot = snapshot,
                     neverFullNode = profile?.neverFullNode ?: false,
                     onMeshModeChange = viewModel::setMeshMode,
+                    onForcedTransportChange = viewModel::setForcedTransport,
                     onRefreshReachability = viewModel::refreshReachability,
                     onPermissionsChanged = viewModel::refreshPermissions,
                     onUpgradeFullNode = viewModel::upgradeToFullNode,

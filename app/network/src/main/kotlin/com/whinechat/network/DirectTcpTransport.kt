@@ -43,6 +43,23 @@ class DirectTcpTransport(
     private var acceptJob: Job? = null
 
     @Volatile
+    var ackSeedHex: String = ""
+
+    @Volatile
+    var ackEd25519Hex: String = ""
+
+    private fun signedAckFrame(msgId: String): String {
+        val msgHex = "ack:$msgId".toByteArray(Charsets.UTF_8).joinToString("") { "%02x".format(it) }
+        val sig = if (ackSeedHex.length == 64) NativeCryptoBridge.ed25519SignHex(ackSeedHex, msgHex) else ""
+        return buildJsonObject {
+            put("type", "ack")
+            put("id", msgId)
+            put("sender", ackEd25519Hex)
+            put("sig", sig)
+        }.toString()
+    }
+
+    @Volatile
     var listeningPort: Int = 0
         private set
 
@@ -109,22 +126,153 @@ class DirectTcpTransport(
                     if (!ackId.isNullOrBlank()) {
                         runCatching {
                             val out = PrintWriter(s.getOutputStream(), true)
-                            out.println(
-                                buildJsonObject {
-                                    put("type", "ack")
-                                    put("id", ackId)
-                                }.toString(),
-                            )
+                            out.println(signedAckFrame(ackId))
                         }
                     }
                 }
 
                 "ack" -> {
                     val msgId = obj["id"]?.jsonPrimitive?.content ?: return
-                    onDeliveryAck(msgId)
+                    val sender = obj["sender"]?.jsonPrimitive?.content.orEmpty()
+                    val sig = obj["sig"]?.jsonPrimitive?.content.orEmpty()
+                    val ok = if (sender.length == 64 && sig.length == 128) {
+                        val msgHex = "ack:$msgId".toByteArray(Charsets.UTF_8).joinToString("") { "%02x".format(it) }
+                        NativeCryptoBridge.ed25519VerifyHex(sender, msgHex, sig) || !NativeCryptoBridge.isNativeActive
+                    } else {
+                        true
+                    }
+                    if (ok) onDeliveryAck(msgId)
+                }
+
+                "ping" -> {
+                    runCatching {
+                        val out = PrintWriter(s.getOutputStream(), true)
+                        out.println(
+                            buildJsonObject {
+                                put("ok", true)
+                                put("node", "WC-PHONE")
+                                put("version", "0.3.0")
+                                put("blobs", localMailbox.values.sumOf { it.size })
+                            }.toString(),
+                        )
+                    }
+                }
+
+                "mailbox_put" -> {
+                    val topic = obj["topic"]?.jsonPrimitive?.content.orEmpty()
+                    val payload = obj["payload"]?.jsonPrimitive?.content.orEmpty()
+                    val out = PrintWriter(s.getOutputStream(), true)
+                    if (topic.isNotBlank() && payload.isNotBlank() && payload.length <= 65_536) {
+                        val bucket = localMailbox.getOrPut(topic) { java.util.concurrent.CopyOnWriteArrayList() }
+                        if (bucket.size >= 100) bucket.removeAt(0)
+                        bucket.add(payload to (System.currentTimeMillis() / 1000L))
+                        out.println("""{"ok":true,"stored_bytes":${payload.length}}""")
+                    } else {
+                        out.println("""{"ok":false,"error":"invalid_put"}""")
+                    }
+                }
+
+                "mailbox_fetch" -> {
+                    val topic = obj["topic"]?.jsonPrimitive?.content.orEmpty()
+                    val since = obj["since_sec"]?.jsonPrimitive?.longOrNull ?: 0L
+                    val items = localMailbox[topic].orEmpty().filter { it.second >= since }
+                    val out = PrintWriter(s.getOutputStream(), true)
+                    out.println(
+                        buildJsonObject {
+                            put("ok", true)
+                            put(
+                                "blobs",
+                                buildJsonArray {
+                                    items.forEach { (p, ts) ->
+                                        add(
+                                            buildJsonObject {
+                                                put("payload", p)
+                                                put("created_sec", ts)
+                                            },
+                                        )
+                                    }
+                                },
+                            )
+                        }.toString(),
+                    )
+                }
+
+                "relay" -> {
+                    val target = obj["target"]?.jsonPrimitive?.content.orEmpty()
+                    val payload = obj["payload"]?.jsonPrimitive?.content.orEmpty()
+                    val out = PrintWriter(s.getOutputStream(), true)
+                    if (target.isNotBlank() && payload.isNotBlank() && payload.length <= 65_536) {
+                        val bucket = localMailbox.getOrPut("relay:$target") { java.util.concurrent.CopyOnWriteArrayList() }
+                        if (bucket.size >= 100) bucket.removeAt(0)
+                        bucket.add(payload to (System.currentTimeMillis() / 1000L))
+                        out.println("""{"ok":true,"relayed_bytes":${payload.length}}""")
+                    } else {
+                        out.println("""{"ok":false,"error":"invalid_relay"}""")
+                    }
                 }
             }
         }
+    }
+
+    private val localMailbox = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.CopyOnWriteArrayList<Pair<String, Long>>>()
+
+    suspend fun rpcNode(host: String, port: Int, requestJson: String): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            Socket().use { s ->
+                s.connect(InetSocketAddress(host, port), 3_500)
+                s.soTimeout = 3_500
+                PrintWriter(s.getOutputStream(), true).println(requestJson)
+                BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8)).readLine()
+            }
+        }.getOrNull()
+    }
+
+    suspend fun pairWithNode(host: String, port: Int, code: String, clientPeerId: String): Boolean {
+        val resp = rpcNode(
+            host,
+            port,
+            buildJsonObject {
+                put("op", "pair_verify")
+                put("code", code)
+                put("client_peer_id", clientPeerId)
+            }.toString(),
+        ) ?: return false
+        return runCatching {
+            json.parseToJsonElement(resp).jsonObject["paired"]?.jsonPrimitive?.content == "true"
+        }.getOrDefault(false)
+    }
+
+    suspend fun putMailboxOnNode(host: String, port: Int, topic: String, payload: String): Boolean {
+        val resp = rpcNode(
+            host,
+            port,
+            buildJsonObject {
+                put("op", "mailbox_put")
+                put("topic", topic)
+                put("payload", payload)
+                put("ttl_sec", 604_800)
+            }.toString(),
+        ) ?: return false
+        return runCatching {
+            json.parseToJsonElement(resp).jsonObject["ok"]?.jsonPrimitive?.content == "true"
+        }.getOrDefault(false)
+    }
+
+    suspend fun fetchMailboxFromNode(host: String, port: Int, topic: String): List<String> {
+        val resp = rpcNode(
+            host,
+            port,
+            buildJsonObject {
+                put("op", "mailbox_fetch")
+                put("topic", topic)
+                put("since_sec", 0)
+            }.toString(),
+        ) ?: return emptyList()
+        return runCatching {
+            json.parseToJsonElement(resp).jsonObject["blobs"]?.jsonArray
+                ?.mapNotNull { it.jsonObject["payload"]?.jsonPrimitive?.content }
+                .orEmpty()
+        }.getOrDefault(emptyList())
     }
 
     suspend fun sendHello(

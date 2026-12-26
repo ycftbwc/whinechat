@@ -4,10 +4,12 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.AdvertiseCallback
 import android.bluetooth.le.AdvertiseData
 import android.bluetooth.le.AdvertiseSettings
+import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
@@ -19,6 +21,9 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.ParcelUuid
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import java.util.UUID
 
 /**
@@ -65,7 +70,9 @@ class BleMeshPresenceAdapter(private val context: Context) {
     }.getOrDefault(false)
 
     @SuppressLint("MissingPermission")
-    fun startForegroundScan(onBeacon: (beaconHex: String, rssi: Int) -> Unit): Boolean {
+    fun startForegroundScan(
+        onBeacon: (beaconHex: String, rssi: Int, device: BluetoothDevice?) -> Unit,
+    ): Boolean {
         if (!hasBlePermissions() || !isBluetoothEnabled()) return false
         val scanner = adapter?.bluetoothLeScanner ?: return false
         stopForegroundScan()
@@ -84,7 +91,8 @@ class BleMeshPresenceAdapter(private val context: Context) {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val data = result.scanRecord?.getServiceData(serviceUuid) ?: return
                 val hex = data.joinToString("") { "%02x".format(it) }
-                onBeacon(hex, result.rssi)
+                BleMatchBus.emit(hex, result.rssi, result.device)
+                onBeacon(hex, result.rssi, result.device)
             }
 
             override fun onBatchScanResults(results: MutableList<ScanResult>) {
@@ -179,9 +187,40 @@ class BleMeshPresenceAdapter(private val context: Context) {
     }
 }
 
+data class BleMatchEvent(
+    val beaconHex: String,
+    val rssi: Int,
+    val device: BluetoothDevice?,
+)
+
+object BleMatchBus {
+    private val _events = MutableSharedFlow<BleMatchEvent>(extraBufferCapacity = 32)
+    val events: SharedFlow<BleMatchEvent> = _events.asSharedFlow()
+
+    fun emit(beaconHex: String, rssi: Int, device: BluetoothDevice?) {
+        _events.tryEmit(BleMatchEvent(beaconHex, rssi, device))
+    }
+}
+
 class BleScanReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != BleMeshPresenceAdapter.ACTION_BLE_MATCH) return
-        // Forward matched rotating beacon records into engine burst exchange queue.
+        val results: List<ScanResult> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableArrayListExtra(
+                BluetoothLeScanner.EXTRA_LIST_SCAN_RESULT,
+                ScanResult::class.java,
+            ).orEmpty()
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableArrayListExtra<ScanResult>(
+                BluetoothLeScanner.EXTRA_LIST_SCAN_RESULT,
+            ).orEmpty()
+        }
+        val svcUuid = ParcelUuid(BleGattMeshChannel.SERVICE_UUID)
+        results.forEach { res ->
+            val data = res.scanRecord?.getServiceData(svcUuid) ?: return@forEach
+            val hex = data.joinToString("") { "%02x".format(it) }
+            BleMatchBus.emit(hex, res.rssi, res.device)
+        }
     }
 }

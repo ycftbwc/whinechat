@@ -66,6 +66,7 @@ import com.whinechat.designsystem.ConstellationSpacing
 import com.whinechat.designsystem.ConstellationTheme
 import com.whinechat.designsystem.StatePlaceholder
 import com.whinechat.designsystem.TagPill
+import com.whinechat.model.ChatThread
 import com.whinechat.model.DiscoveryMode
 import com.whinechat.model.PeerSummary
 import com.whinechat.model.TagItem
@@ -86,6 +87,8 @@ fun DiscoverScreen(
     onBlockOrMute: (PeerSummary, Boolean) -> Unit,
     onGoToMe: () -> Unit,
     modifier: Modifier = Modifier,
+    existingGroups: List<ChatThread> = emptyList(),
+    onInvitePeerToGroup: (PeerSummary, ChatThread) -> Unit = { _, _ -> },
     networkSummary: String = "",
     initialListView: Boolean = false,
     allowDebugSamplePeers: Boolean = BuildConfig.DEBUG,
@@ -424,6 +427,24 @@ fun DiscoverScreen(
                         .heightIn(min = ConstellationSpacing.MinTouchTarget),
                 ) {
                     Text(if (peer.isContact) "Open chat" else "Request chat")
+                }
+                if (existingGroups.isNotEmpty()) {
+                    Text("Invite to group", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
+                        verticalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
+                    ) {
+                        existingGroups.take(4).forEach { grp ->
+                            TagPill(
+                                label = grp.title,
+                                leadingIcon = ConstellationIcons.Group,
+                                onClick = {
+                                    onInvitePeerToGroup(peer, grp)
+                                    selectedPeer = null
+                                },
+                            )
+                        }
+                    }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),

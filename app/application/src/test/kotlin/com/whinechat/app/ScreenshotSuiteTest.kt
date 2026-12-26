@@ -85,12 +85,18 @@ class ScreenshotSuiteTest {
         peersHelped = 4,
         helperBytesToday = 340_000L,
         meshBatteryEstimatePct = 0.6f,
-        coreInfo = "Rust core 0.2.0 · HW AES-256-GCM",
+        coreInfo = "Rust core 0.3.0 · HW AES-256-GCM",
+        unifiedPushStatus = "Registered",
+        outboxPendingCount = 0,
+        bundlePoolCount = 3,
         transports = listOf(
             TransportStatusItem("direct_ip", "Direct TCP / LAN", 1, true, statusNote = "Listening on 192.168.1.42:4001"),
             TransportStatusItem("mdns", "Local Wi-Fi (mDNS)", 1, true, statusNote = "Active on LAN · 1 local peer"),
-            TransportStatusItem("ble_mesh", "Bluetooth mesh", 1, true, statusNote = "Scanning & advertising"),
+            TransportStatusItem("ble_mesh", "Bluetooth mesh", 1, true, statusNote = "Scanning, advertising & GATT"),
+            TransportStatusItem("wifi_aware", "Wi-Fi Aware / Direct", 1, true, statusNote = "Wi-Fi Aware attached"),
             TransportStatusItem("nostr", "Public relays (Nostr)", 2, true, latencyMs = 140, statusNote = "Connected (3/3 relays)"),
+            TransportStatusItem("ntfy", "HTTPS mailbox (ntfy)", 3, true, statusNote = "Synced mailbox"),
+            TransportStatusItem("mqtt", "Public broker (MQTT)", 3, false, statusNote = "Standby"),
             TransportStatusItem("dht", "Internet overlay (DHT)", 2, true, latencyMs = 88, statusNote = "DHT 88ms"),
             TransportStatusItem("stun", "STUN reachability", 1, true, latencyMs = 42, statusNote = "203.0.113.5:4001"),
         ),
@@ -349,6 +355,29 @@ class ScreenshotSuiteTest {
             onRemoveInstance = {},
             onRemoveBlock = {},
             onImportTagsText = {},
+        )
+    }
+
+    @Test fun appLockLight() = render("app_lock_light") {
+        AppLockScreen(
+            handle = sampleProfile.handle,
+            totpEnabled = false,
+            onVerifyPassword = { _, cb -> cb(true) },
+            onVerifyTotp = { true },
+            onUnlocked = {},
+        )
+    }
+
+    @Test fun dedicatedNodeLight() = render("dedicated_node_light") {
+        DedicatedNodeScreen(
+            profile = sampleProfile.copy(displayName = "Node", shortFingerprint = "9C4R"),
+            snapshot = sampleNetwork.copy(
+                nodeTier = NodeTier.ALWAYS_ON_FULL_NODE,
+                localListenAddress = "192.168.1.50:4001",
+                externalAddress = "203.0.113.5",
+            ),
+            onRefresh = {},
+            onSwitchToPersonal = {},
         )
     }
 }

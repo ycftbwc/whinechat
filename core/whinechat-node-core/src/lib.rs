@@ -251,6 +251,78 @@ pub async fn try_upnp_map(local_port: u16, lease_sec: u32) -> Result<Ipv4Addr, N
     Ok(ext_v4)
 }
 
+/// Removes previously added UPnP IGD TCP+UDP mappings on shutdown or downgrade.
+pub async fn try_upnp_unmap(local_port: u16) -> Result<(), NodeError> {
+    let gw = igd_next::aio::tokio::search_gateway(Default::default())
+        .await
+        .map_err(|e| NodeError::PortMapFailed(e.to_string()))?;
+    gw.remove_port(igd_next::PortMappingProtocol::TCP, local_port)
+        .await
+        .map_err(|e| NodeError::PortMapFailed(e.to_string()))?;
+    let _ = gw
+        .remove_port(igd_next::PortMappingProtocol::UDP, local_port)
+        .await;
+    Ok(())
+}
+
+/// Attempts an RFC 6886 NAT-PMP TCP+UDP port mapping against `gateway:5351`.
+/// Returns `(external_port, lifetime_sec)` on success.
+pub async fn try_natpmp_map(
+    gateway: Ipv4Addr,
+    local_port: u16,
+    lifetime_sec: u32,
+) -> Result<(u16, u32), NodeError> {
+    let sock = tokio::net::UdpSocket::bind("0.0.0.0:0")
+        .await
+        .map_err(|e| NodeError::PortMapFailed(e.to_string()))?;
+    let target = SocketAddr::V4(SocketAddrV4::new(gateway, 5351));
+    let tcp_req = natpmp::encode_natpmp_map_request(
+        natpmp::NatPmpProtocol::Tcp,
+        local_port,
+        local_port,
+        lifetime_sec,
+    );
+    sock.send_to(&tcp_req, target)
+        .await
+        .map_err(|e| NodeError::PortMapFailed(e.to_string()))?;
+    let mut buf = [0u8; 64];
+    let (n, _) = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        sock.recv_from(&mut buf),
+    )
+    .await
+    .map_err(|_| NodeError::PortMapFailed("natpmp timeout".into()))?
+    .map_err(|e| NodeError::PortMapFailed(e.to_string()))?;
+    let mapped = natpmp::parse_natpmp_map_response(&buf[..n])
+        .ok_or_else(|| NodeError::PortMapFailed("invalid natpmp response".into()))?;
+    let udp_req = natpmp::encode_natpmp_map_request(
+        natpmp::NatPmpProtocol::Udp,
+        local_port,
+        mapped.0,
+        lifetime_sec,
+    );
+    let _ = sock.send_to(&udp_req, target).await;
+    Ok(mapped)
+}
+
+/// Probes multiple RFC 5389 STUN servers concurrently (2 s per server).
+pub async fn probe_stun_servers(servers: &[String]) -> Vec<SocketAddr> {
+    let mut handles = Vec::with_capacity(servers.len());
+    for server in servers {
+        let srv = server.clone();
+        handles.push(tokio::spawn(async move {
+            whinechat_transport::probe_stun_server(&srv, 2000).await.ok()
+        }));
+    }
+    let mut out = Vec::new();
+    for h in handles {
+        if let Ok(Some(addr)) = h.await {
+            out.push(addr);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

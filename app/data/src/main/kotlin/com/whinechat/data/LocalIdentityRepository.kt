@@ -38,6 +38,12 @@ class LocalIdentityRepository(
     private val recoveryPhraseKey = stringPreferencesKey("recovery_phrase_enc")
     private val seedKey = stringPreferencesKey("identity_seed_hex")
     private val totpSecretKey = stringPreferencesKey("totp_secret_b32")
+    private val ratchetSessionsKey = stringPreferencesKey("ratchet_sessions_json")
+    private val pairedNodesKey = stringPreferencesKey("paired_nodes_json")
+    private val unifiedPushKey = stringPreferencesKey("unified_push_endpoint")
+
+    @Volatile
+    var argon2Hasher: ((password: String, saltHex: String) -> String)? = null
 
     val isOnboarded: Flow<Boolean> = context.identityStore.data.map { it[onboardedKey] ?: false }
     val isDedicatedNode: Flow<Boolean> = context.identityStore.data.map { it[dedicatedNodeKey] ?: false }
@@ -133,7 +139,48 @@ class LocalIdentityRepository(
 
     suspend fun verifyPassword(password: String): Boolean {
         val stored = context.identityStore.data.first()[passwordHashKey] ?: return false
-        return hashPassword(password) == stored
+        if (stored.startsWith("wc-argon2:")) {
+            val parts = stored.split(':', limit = 3)
+            if (parts.size != 3) return false
+            val saltHex = parts[1]
+            val expectedHash = parts[2]
+            val h = argon2Hasher?.invoke(password, saltHex) ?: return false
+            return h.equals(expectedHash, ignoreCase = true)
+        }
+        return legacyHashPassword(password) == stored
+    }
+
+    suspend fun saveRatchetSession(peerKeyHex: String, sessionJson: String) {
+        val current = loadRatchetSessions().toMutableMap()
+        current[peerKeyHex] = sessionJson
+        context.identityStore.edit { it[ratchetSessionsKey] = json.encodeToString(current) }
+    }
+
+    suspend fun loadRatchetSessions(): Map<String, String> {
+        val raw = context.identityStore.data.first()[ratchetSessionsKey] ?: return emptyMap()
+        return runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
+    }
+
+    suspend fun savePairedNode(code: String, endpoint: String) {
+        val current = loadPairedNodes().toMutableMap()
+        current[code] = endpoint
+        context.identityStore.edit { it[pairedNodesKey] = json.encodeToString(current) }
+    }
+
+    suspend fun loadPairedNodes(): Map<String, String> {
+        val raw = context.identityStore.data.first()[pairedNodesKey] ?: return emptyMap()
+        return runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
+    }
+
+    suspend fun saveUnifiedPushEndpoint(url: String) {
+        context.identityStore.edit { it[unifiedPushKey] = url }
+    }
+
+    suspend fun getUnifiedPushEndpoint(): String =
+        context.identityStore.data.first()[unifiedPushKey].orEmpty()
+
+    suspend fun disableDedicatedNodeMode() {
+        context.identityStore.edit { it[dedicatedNodeKey] = false }
     }
 
     suspend fun revealRecoveryPhrase(password: String): String? {
@@ -177,6 +224,16 @@ class LocalIdentityRepository(
     }
 
     private fun hashPassword(password: String): String {
+        val hasher = argon2Hasher
+        if (hasher != null) {
+            val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+            val digest = hasher(password, salt)
+            if (digest.length == 64) return "wc-argon2:$salt:$digest"
+        }
+        return legacyHashPassword(password)
+    }
+
+    private fun legacyHashPassword(password: String): String {
         val bytes = MessageDigest.getInstance("SHA-256").digest("whinechat-pw-v1:$password".toByteArray())
         return bytes.joinToString("") { "%02x".format(it) }
     }

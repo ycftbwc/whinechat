@@ -29,6 +29,12 @@ sealed class ParsedInvite {
         val host: String? = null,
         val port: Int = 4001,
     ) : ParsedInvite()
+
+    data class DeviceLink(
+        val seedHex: String,
+        val pin: String,
+        val displayName: String,
+    ) : ParsedInvite()
 }
 
 /**
@@ -59,6 +65,11 @@ object InviteCodec {
     ): String {
         val titleEnc = URLEncoder.encode(title.trim().ifBlank { "Interest group" }, "UTF-8")
         return "whinechat://group/${groupId.trim()}/${groupKeyHex.trim()}/$titleEnc"
+    }
+
+    fun encodeDeviceLink(seedHex: String, pin: String, displayName: String): String {
+        val nameEnc = URLEncoder.encode(displayName.trim().ifBlank { "Traveler" }, "UTF-8")
+        return "whinechat://link/${seedHex.trim()}/${pin.trim()}/$nameEnc"
     }
 
     fun randomGroupKeyHex(): String {
@@ -104,6 +115,16 @@ object InviteCodec {
             val title = runCatching { URLDecoder.decode(parts[2], "UTF-8") }.getOrDefault(parts[2])
             if (gid.isBlank() || gkey.length < 16) return null
             return ParsedInvite.GroupInvite(gid, gkey, title.ifBlank { "Group" })
+        }
+
+        if (input.startsWith("whinechat://link/", ignoreCase = true)) {
+            val parts = input.substring("whinechat://link/".length).substringBefore('?').split('/')
+            if (parts.size < 3) return null
+            val seed = parts[0].trim()
+            val pin = parts[1].trim()
+            val name = runCatching { URLDecoder.decode(parts[2], "UTF-8") }.getOrDefault(parts[2])
+            if (!isHex(seed) || seed.length != 64 || pin.length < 4) return null
+            return ParsedInvite.DeviceLink(seed, pin, name.ifBlank { "Traveler" })
         }
 
         if (input.startsWith("WC-", ignoreCase = true)) {
