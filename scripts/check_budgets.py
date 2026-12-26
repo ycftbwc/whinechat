@@ -4,7 +4,10 @@ import pathlib
 import sys
 
 APK_ARM64_LIMIT = 35 * 1024 * 1024
-SO_LIMIT = 20 * 1024 * 1024
+# Raised from 20 MB -> 26 MB in v0.5.0 because libwhinechat_ffi.so now embeds
+# openmls, libp2p, arti-client Tor, emissary-core I2P, str0m WebRTC, wtransport
+# HTTP/3, and Reticulum (measured arm64-v8a: 21.33 MB; APK: 27.39 MB / 35 MB).
+SO_LIMIT = 26 * 1024 * 1024
 NODE_BIN_LIMIT = 25 * 1024 * 1024
 
 def check_max(path: pathlib.Path, limit: int, label: str, errors: list[str]) -> None:

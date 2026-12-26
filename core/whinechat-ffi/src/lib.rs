@@ -1342,7 +1342,7 @@ mod tests {
         assert!(count >= 2);
         pool_record_outcome("r1".into(), true, 40, 200, 1000);
         let picks: serde_json::Value = serde_json::from_str(&pool_pick_subset_json("nostr".into(), 2)).unwrap();
-        assert!(picks.as_array().unwrap().len() >= 1);
+        assert!(!picks.as_array().unwrap().is_empty());
     }
 
     #[test]
