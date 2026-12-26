@@ -1,0 +1,19 @@
+[package]
+name = "whinechat-chat"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+whinechat-crypto.workspace = true
+whinechat-protocol.workspace = true
+whinechat-mesh.workspace = true
+reed-solomon-simd.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true
+rand.workspace = true
+hex.workspace = true
+x25519-dalek.workspace = true

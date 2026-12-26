@@ -1,0 +1,12 @@
+[package]
+name = "whinechat-mesh"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+whinechat-crypto.workspace = true
+whinechat-protocol.workspace = true
+serde.workspace = true
+rand.workspace = true
+thiserror.workspace = true

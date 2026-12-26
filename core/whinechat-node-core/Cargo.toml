@@ -1,0 +1,16 @@
+[package]
+name = "whinechat-node-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+whinechat-crypto.workspace = true
+whinechat-protocol.workspace = true
+whinechat-mesh.workspace = true
+whinechat-transport.workspace = true
+igd-next.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true

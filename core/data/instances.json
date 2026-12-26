@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "generated_at": "unverified-pending-phase-f",
+  "release_signer_pubkey_hex": "",
+  "signature_hex": "",
+  "note": "Populated and live-verified from official directories by scripts/verify_instances.py in Phase F CI. No unverified domains are hardcoded.",
+  "instances": []
+}

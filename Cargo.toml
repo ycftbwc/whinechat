@@ -1,0 +1,90 @@
+[workspace]
+resolver = "2"
+members = [
+    "core/whinechat-crypto",
+    "core/whinechat-protocol",
+    "core/whinechat-transport",
+    "core/whinechat-mesh",
+    "core/whinechat-chat",
+    "core/whinechat-node-core",
+    "core/whinechat-sim",
+    "core/whinechat-ffi",
+    "core/uniffi-bindgen",
+    "node",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+authors = ["WhineChat Contributors"]
+
+[workspace.dependencies]
+ed25519-dalek = { version = "2.2.0", features = ["rand_core", "zeroize"] }
+x25519-dalek = { version = "2.0.1", features = ["static_secrets", "reusable_secrets", "zeroize"] }
+aes-gcm = "0.10.3"
+chacha20poly1305 = "0.10.1"
+blake3 = "1.8.9"
+argon2 = "0.5.3"
+hkdf = "0.12.4"
+hmac = "0.12.1"
+sha2 = "0.10.9"
+rand = "0.8.5"
+zeroize = { version = "1.9.2", features = ["derive"] }
+subtle = "2.6.1"
+cpufeatures = "0.2.17"
+totp-rs = { version = "5.7.2", features = ["otpauth", "gen_secret"] }
+bip39 = { version = "2.2.2", features = ["rand"] }
+
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+ciborium = "0.2.2"
+zstd = "0.14.6"
+reed-solomon-simd = "3.1.0"
+negentropy = "0.5.3"
+geohash = "0.13.2"
+base64 = "0.22.1"
+hex = "0.4.3"
+bytes = "1.12.2"
+uuid = { version = "1.16.0", features = ["v4"] }
+
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util", "fs", "signal"] }
+async-trait = "0.1.92"
+futures = "0.3.34"
+parking_lot = "0.12.3"
+thiserror = "2.0.24"
+anyhow = "1.0.105"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = "0.26.6"
+webpki-roots = "1.0.12"
+tokio-tungstenite = { version = "0.26.2", features = ["rustls-tls-webpki-roots"] }
+reqwest = { version = "0.12.15", default-features = false, features = ["rustls-tls-webpki-roots", "json", "socks"] }
+libp2p = { version = "0.57.1", default-features = false, features = ["tokio", "tcp", "quic", "dns", "websocket", "noise", "yamux", "ed25519", "identify", "ping", "kad", "gossipsub", "relay", "dcutr", "autonat", "rendezvous", "mdns", "macros"] }
+mdns-sd = "0.23.1"
+igd-next = { version = "0.18.0", features = ["aio_tokio"] }
+socket2 = "0.6.7"
+if-addrs = "0.16.0"
+url = "2.5.9"
+
+rusqlite = { version = "0.34.0", features = ["bundled"] }
+toml = "0.8.22"
+clap = { version = "4.6.10", features = ["derive"] }
+uniffi = "0.29.5"
+criterion = "0.5.1"
+
+whinechat-crypto = { path = "core/whinechat-crypto" }
+whinechat-protocol = { path = "core/whinechat-protocol" }
+whinechat-transport = { path = "core/whinechat-transport" }
+whinechat-mesh = { path = "core/whinechat-mesh" }
+whinechat-chat = { path = "core/whinechat-chat" }
+whinechat-node-core = { path = "core/whinechat-node-core" }
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

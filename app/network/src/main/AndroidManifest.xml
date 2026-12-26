@@ -16,4 +16,14 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.NFC" />
     <uses-permission android:name="android.permission.CAMERA" />
+
+    <application>
+        <receiver
+            android:name=".BleScanReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.whinechat.action.BLE_BEACON_MATCH" />
+            </intent-filter>
+        </receiver>
+    </application>
 </manifest>
