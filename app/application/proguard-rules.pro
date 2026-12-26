@@ -4,3 +4,8 @@
 -keep class com.whinechat.model.** { *; }
 -dontwarn java.awt.**
 -dontwarn javax.naming.**
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**

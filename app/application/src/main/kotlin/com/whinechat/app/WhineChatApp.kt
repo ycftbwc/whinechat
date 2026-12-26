@@ -29,6 +29,7 @@ val appModule = module {
     single<WhineChatEngine> { RustBackedEngine(androidContext()) }
     viewModel {
         MainViewModel(
+            appContext = androidContext(),
             identityRepo = get(),
             db = get(),
             tagEngine = get(),

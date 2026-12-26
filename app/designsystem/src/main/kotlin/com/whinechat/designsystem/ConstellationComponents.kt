@@ -2,18 +2,23 @@ package com.whinechat.designsystem
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -28,16 +33,79 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.whinechat.model.DeliveryState
 import com.whinechat.model.MeshMode
 import com.whinechat.model.VisibilityLevel
 import kotlin.math.roundToInt
+
+@Composable
+fun ConstellationLogo(
+    modifier: Modifier = Modifier,
+    size: Dp = 44.dp,
+) {
+    val shape = RoundedCornerShape(percent = 28)
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(Color(0xFF101826), Color(0xFF1E328A)),
+                ),
+            ),
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val s = this.size.minDimension / 108f
+            val bubble = Path().apply {
+                moveTo(30f * s, 26f * s)
+                lineTo(78f * s, 26f * s)
+                cubicTo(84f * s, 26f * s, 88f * s, 30f * s, 88f * s, 36f * s)
+                lineTo(88f * s, 64f * s)
+                cubicTo(88f * s, 70f * s, 84f * s, 74f * s, 78f * s, 74f * s)
+                lineTo(50f * s, 74f * s)
+                lineTo(35f * s, 85f * s)
+                lineTo(37f * s, 74f * s)
+                lineTo(30f * s, 74f * s)
+                cubicTo(24f * s, 74f * s, 20f * s, 70f * s, 20f * s, 64f * s)
+                lineTo(20f * s, 36f * s)
+                cubicTo(20f * s, 30f * s, 24f * s, 26f * s, 30f * s, 26f * s)
+                close()
+            }
+            drawPath(
+                path = bubble,
+                color = Color(0x332F4BD8),
+            )
+            drawPath(
+                path = bubble,
+                color = Color.White,
+                style = Stroke(width = 5.4f * s, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
+            val p1 = Offset(39f * s, 56f * s)
+            val p2 = Offset(54f * s, 42f * s)
+            val p3 = Offset(70f * s, 57f * s)
+            drawLine(color = Color(0xFFE8EDF5), start = p1, end = p2, strokeWidth = 3.6f * s, cap = StrokeCap.Round)
+            drawLine(color = Color(0xFFE8EDF5), start = p2, end = p3, strokeWidth = 3.6f * s, cap = StrokeCap.Round)
+            drawLine(color = Color(0xFFE8EDF5), start = p1, end = p3, strokeWidth = 3.6f * s, cap = StrokeCap.Round)
+            drawCircle(color = Color.White, radius = 5.5f * s, center = p1)
+            drawCircle(color = Color.White, radius = 5.5f * s, center = p3)
+            drawCircle(color = Color(0xFFFFC247), radius = 6.8f * s, center = p2)
+        }
+    }
+}
 
 @Composable
 fun ConstellationCard(

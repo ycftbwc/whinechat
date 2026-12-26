@@ -1,15 +1,21 @@
 package com.whinechat.app
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -23,16 +29,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.whinechat.designsystem.ConstellationCard
 import com.whinechat.designsystem.ConstellationIcons
 import com.whinechat.designsystem.ConstellationSpacing
+import com.whinechat.designsystem.ConstellationTheme
 import com.whinechat.designsystem.MeshModeSlider
 import com.whinechat.designsystem.MetricCell
-import com.whinechat.designsystem.SectionHeader
 import com.whinechat.model.MeshMode
 import com.whinechat.model.NetworkSnapshot
 import com.whinechat.model.NodeTier
+import com.whinechat.network.NetworkGatewayHelper
 
 @Composable
 fun NetworkScreen(
@@ -43,10 +52,25 @@ fun NetworkScreen(
     onUpgradeFullNode: () -> Unit,
     onDowngradeHelper: () -> Unit,
     modifier: Modifier = Modifier,
+    onPermissionsChanged: () -> Unit = {},
 ) {
     var showTechDetails by remember { mutableStateOf(false) }
     var showFullNodeConfirm by remember { mutableStateOf(false) }
     var showPortForwardWizard by remember { mutableStateOf(false) }
+
+    val permLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        onPermissionsChanged()
+    }
+
+    val extended = ConstellationTheme.extendedColors
+    val anyLocalWorking = snapshot.transports.any { (it.id == "direct_ip" || it.id == "ble_mesh" || it.id == "mdns") && it.working }
+    val statusDotColor = when {
+        snapshot.isOnline && snapshot.transports.any { it.id == "nostr" && it.working } -> extended.success
+        anyLocalWorking || snapshot.isOnline -> extended.highlight
+        else -> MaterialTheme.colorScheme.outline
+    }
 
     Column(
         modifier = modifier
@@ -61,13 +85,46 @@ fun NetworkScreen(
             color = MaterialTheme.colorScheme.onBackground,
         )
 
-        // Plain-language sentence first — no jargon here.
+        // Upfront permission recovery card if any runtime permission is missing.
+        if (snapshot.missingPermissions.isNotEmpty()) {
+            ConstellationCard(
+                containerColor = extended.highlight.copy(alpha = 0.22f),
+                contentColor = MaterialTheme.colorScheme.onBackground,
+            ) {
+                Text("Permissions needed for nearby mesh", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = "Missing: ${snapshot.missingPermissions.joinToString(", ")}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Button(
+                    onClick = { permLauncher.launch(PermissionHelper.requiredRuntimePermissions()) },
+                    modifier = Modifier.heightIn(min = ConstellationSpacing.MinTouchTarget),
+                ) {
+                    Text("Grant permissions")
+                }
+            }
+        }
+
+        // Plain-language summary card with live status dot.
         ConstellationCard {
-            Text(
-                text = snapshot.plainStatusSentence,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(statusDotColor),
+                )
+                Text(
+                    text = snapshot.plainStatusSentence,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+            }
             Text(
                 text = "Mode: ${snapshot.nodeTier.label} · ${snapshot.meshMode.label} presence",
                 style = MaterialTheme.typography.bodyMedium,
@@ -77,7 +134,46 @@ fun NetworkScreen(
                 onClick = onRefreshReachability,
                 modifier = Modifier.heightIn(min = ConstellationSpacing.MinTouchTarget),
             ) {
-                Text(stringResource(R.string.network_check_again))
+                Icon(ConstellationIcons.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                Text("  ${stringResource(R.string.network_check_again)}")
+            }
+        }
+
+        // Visible live transports card (no longer hidden inside collapsed accordion).
+        ConstellationCard {
+            Text("Active connections", style = MaterialTheme.typography.titleMedium)
+            snapshot.transports.forEach { t ->
+                val dot = if (t.working) extended.success else MaterialTheme.colorScheme.outline
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(dot),
+                        )
+                        Text(text = t.displayName, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    Text(
+                        text = when {
+                            t.working && t.latencyMs > 0 -> "${t.statusNote.ifBlank { "OK" }} · ${t.latencyMs}ms"
+                            t.working -> t.statusNote.ifBlank { "Active" }
+                            else -> t.blockedReason.ifBlank { t.statusNote }
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (t.working) extended.success else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
 
@@ -93,23 +189,8 @@ fun NetworkScreen(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Md)) {
                 MetricCell("Nearby peers", snapshot.nearbyPeers.toString(), Modifier.weight(1f))
                 MetricCell("Hops reached", snapshot.maxHopsSeen.toString(), Modifier.weight(1f))
-                MetricCell("Bridges known", snapshot.internetBridgesKnown.toString(), Modifier.weight(1f))
+                MetricCell("Relays live", snapshot.internetBridgesKnown.toString(), Modifier.weight(1f))
             }
-        }
-
-        // Transparent "What my phone is doing for the network" summary.
-        ConstellationCard {
-            Text(stringResource(R.string.network_helping_title), style = MaterialTheme.typography.titleMedium)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Md)) {
-                MetricCell("Notes carried", snapshot.messagesCarriedForOthers.toString(), Modifier.weight(1f))
-                MetricCell("Data today", formatBytes(snapshot.helperBytesToday), Modifier.weight(1f))
-                MetricCell("Battery today", "${"%.1f".format(snapshot.meshBatteryEstimatePct)}%", Modifier.weight(1f))
-            }
-            Text(
-                text = "Records shared: ${snapshot.recordsGossiped} · People helped: ${snapshot.peersHelped}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
 
         // Full node opt-in / downgrade card (never nags).
@@ -141,7 +222,7 @@ fun NetworkScreen(
                     }
                 } else {
                     Text(
-                        text = "Your home address will be visible to peers you help, battery and Wi-Fi use will rise slightly, and encrypted notes you pass stay unreadable to you. Some countries regulate public bridges.",
+                        text = "Your home address will be visible to peers you help, battery and Wi-Fi use will rise slightly, and encrypted notes you pass stay unreadable to you.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -168,7 +249,7 @@ fun NetworkScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(ConstellationSpacing.Xs)) {
                         Text("1. Open your router page at http://${snapshot.gatewayIp}", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            "2. Forward TCP and UDP port ${snapshot.suggestedPort} to this phone (for IPv6, allow incoming on that port).",
+                            "2. Forward TCP and UDP port ${snapshot.suggestedPort} to this phone.",
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         OutlinedButton(onClick = onRefreshReachability) {
@@ -179,7 +260,7 @@ fun NetworkScreen(
             }
         }
 
-        // Technical terms appear ONLY inside this collapsible panel.
+        // Collapsible low-level technical details.
         ConstellationCard {
             Row(
                 modifier = Modifier
@@ -196,38 +277,33 @@ fun NetworkScreen(
                 )
             }
             AnimatedVisibility(visible = showTechDetails) {
-                Column(verticalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm)) {
+                Column(verticalArrangement = Arrangement.spacedBy(ConstellationSpacing.Xs)) {
+                    if (snapshot.coreInfo.isNotBlank()) {
+                        Text(snapshot.coreInfo, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     Text(
-                        text = "Escalation stage: ${snapshot.escalationStage} / 5 · Blocking: ${snapshot.blockingSummary}",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = "Escalation stage: ${snapshot.escalationStage} / 5 · NAT: ${snapshot.reachability.name}",
+                        style = MaterialTheme.typography.labelSmall,
                     )
+                    if (snapshot.externalAddress.isNotBlank()) {
+                        Text("External address: ${snapshot.externalAddress}", style = MaterialTheme.typography.labelSmall)
+                    }
+                    if (snapshot.localListenAddress.isNotBlank()) {
+                        Text("Local LAN listener: ${snapshot.localListenAddress}", style = MaterialTheme.typography.labelSmall)
+                    }
+                    if (snapshot.gatewayIp.isNotBlank()) {
+                        Text("Router gateway: ${snapshot.gatewayIp}", style = MaterialTheme.typography.labelSmall)
+                    }
                     Text(
-                        text = "NAT/Reachability class: ${snapshot.reachability.name} · BLE Coded PHY: ${snapshot.codedPhySupported} · Wi-Fi Aware: ${snapshot.wifiAwareSupported}",
+                        text = "BLE Coded PHY: ${snapshot.codedPhySupported} · Wi-Fi Aware: ${snapshot.wifiAwareSupported}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    SectionHeader(title = "Transports")
-                    snapshot.transports.forEach { t ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = "${t.displayName} (S${t.stage})",
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = if (t.working) "OK ${t.latencyMs}ms" else t.blockedReason.ifBlank { t.statusNote },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (t.working) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        }
-                    }
+                    Text(
+                        text = "Battery tip: ${NetworkGatewayHelper.oemBatteryTip()}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }

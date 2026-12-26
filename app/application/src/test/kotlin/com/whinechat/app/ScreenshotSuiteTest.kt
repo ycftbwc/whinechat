@@ -29,7 +29,6 @@ import com.whinechat.model.PeerSummary
 import com.whinechat.model.ReachabilityClass
 import com.whinechat.model.TagCategory
 import com.whinechat.model.TagItem
-import com.whinechat.model.TagSuggestion
 import com.whinechat.model.TransportStatusItem
 import com.whinechat.model.VisibilityLevel
 import org.junit.Rule
@@ -73,22 +72,27 @@ class ScreenshotSuiteTest {
     )
 
     private val sampleNetwork = NetworkSnapshot(
-        plainStatusSentence = "Connected locally and helping 2 nearby phones pass notes.",
+        plainStatusSentence = "Online via 3 public relays and active on local mesh.",
         isOnline = true,
         meshMode = MeshMode.DEFAULT,
         nodeTier = NodeTier.HELPER,
         reachability = ReachabilityClass.PUBLIC_IPV4,
         nearbyPeers = 2,
         maxHopsSeen = 2,
-        internetBridgesKnown = 1,
+        internetBridgesKnown = 3,
         messagesCarriedForOthers = 7,
         recordsGossiped = 18,
         peersHelped = 4,
         helperBytesToday = 340_000L,
         meshBatteryEstimatePct = 0.6f,
+        coreInfo = "Rust core 0.2.0 · HW AES-256-GCM",
         transports = listOf(
-            TransportStatusItem("ble_mesh", "Bluetooth mesh", 1, true, latencyMs = 45),
-            TransportStatusItem("nostr", "Public relays", 2, true, latencyMs = 190),
+            TransportStatusItem("direct_ip", "Direct TCP / LAN", 1, true, statusNote = "Listening on 192.168.1.42:4001"),
+            TransportStatusItem("mdns", "Local Wi-Fi (mDNS)", 1, true, statusNote = "Active on LAN · 1 local peer"),
+            TransportStatusItem("ble_mesh", "Bluetooth mesh", 1, true, statusNote = "Scanning & advertising"),
+            TransportStatusItem("nostr", "Public relays (Nostr)", 2, true, latencyMs = 140, statusNote = "Connected (3/3 relays)"),
+            TransportStatusItem("dht", "Internet overlay (DHT)", 2, true, latencyMs = 88, statusNote = "DHT 88ms"),
+            TransportStatusItem("stun", "STUN reachability", 1, true, latencyMs = 42, statusNote = "203.0.113.5:4001"),
         ),
     )
 
@@ -130,14 +134,9 @@ class ScreenshotSuiteTest {
         MeScreen(
             profile = sampleProfile,
             tags = sampleTags,
-            freeTextQuery = "coffee",
-            freeTextSuggestions = listOf(TagSuggestion("Vinyl", "vinyl", TagCategory.MUSIC, "Sample")),
-            relatedSuggestions = listOf(TagSuggestion("Jazz", "jazz", TagCategory.MUSIC, "Sample")),
-            swipeDeck = listOf(TagSuggestion("Sci-fi", "sci-fi", TagCategory.BOOKS, "Sample")),
             passiveSignals = listOf(PassiveSignalItem("lang", "System language", "English", "No prompt needed")),
-            onFreeTextChange = {},
+            myInviteLink = "whinechat://card/${"a1".repeat(32)}/${"b2".repeat(32)}/Deniz",
             onAddTag = {},
-            onRejectSuggestion = {},
             onCycleTagVisibility = {},
             onRemoveTag = {},
             onUpdateLiveStatus = { _, _ -> },
@@ -151,14 +150,9 @@ class ScreenshotSuiteTest {
         MeScreen(
             profile = sampleProfile,
             tags = sampleTags,
-            freeTextQuery = "",
-            freeTextSuggestions = emptyList(),
-            relatedSuggestions = emptyList(),
-            swipeDeck = emptyList(),
             passiveSignals = emptyList(),
-            onFreeTextChange = {},
+            myInviteLink = "whinechat://card/${"a1".repeat(32)}/${"b2".repeat(32)}/Deniz",
             onAddTag = {},
-            onRejectSuggestion = {},
             onCycleTagVisibility = {},
             onRemoveTag = {},
             onUpdateLiveStatus = { _, _ -> },

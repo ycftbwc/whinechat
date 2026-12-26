@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Crisp rounded speech bubble inside safe zone (24..84) -->
+    <path
+        android:fillColor="#1A2F4BD8"
+        android:pathData="M34,30L74,30C78.4,30 82,33.6 82,38L82,60C82,64.4 78.4,68 74,68L49,68L37,77L39,68L34,68C29.6,68 26,64.4 26,60L26,38C26,33.6 29.6,30 34,30Z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="4.2" />
+    <!-- Constellation connecting edges -->
+    <path
+        android:pathData="M41,54L54,43L67,55L41,54"
+        android:strokeColor="#FFE8EDF5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.8" />
+    <!-- Outer white star nodes -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M41,54m-4.2,0a4.2,4.2 0,1 1,8.4 0a4.2,4.2 0,1 1,-8.4 0" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M67,55m-4.2,0a4.2,4.2 0,1 1,8.4 0a4.2,4.2 0,1 1,-8.4 0" />
+    <!-- Central warm gold constellation star node -->
+    <path
+        android:fillColor="#FFFFC247"
+        android:pathData="M54,43m-5.2,0a5.2,5.2 0,1 1,10.4 0a5.2,5.2 0,1 1,-10.4 0" />
+</vector>

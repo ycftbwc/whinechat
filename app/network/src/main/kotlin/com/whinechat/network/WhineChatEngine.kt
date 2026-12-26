@@ -2,6 +2,7 @@ package com.whinechat.network
 
 import com.whinechat.model.ChatMessage
 import com.whinechat.model.DeliveryState
+import com.whinechat.model.IdentityProfile
 import com.whinechat.model.InstanceEntry
 import com.whinechat.model.MeshMode
 import com.whinechat.model.NetworkSnapshot
@@ -9,27 +10,73 @@ import com.whinechat.model.NodeTier
 import com.whinechat.model.PeerSummary
 import com.whinechat.model.ReachabilityClass
 import com.whinechat.model.TransportStatusItem
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.util.UUID
 
+data class IncomingEngineMessage(
+    val threadId: String,
+    val threadTitle: String,
+    val isGroup: Boolean,
+    val groupKeyHex: String?,
+    val messageId: String,
+    val senderKeyHex: String,
+    val senderName: String,
+    val body: String,
+    val sequenceNumber: Long,
+    val transportLabel: String,
+    val createdAtEpochSec: Long,
+)
+
+data class DeliveryUpdate(
+    val messageId: String,
+    val state: DeliveryState,
+    val mailboxCopies: Int,
+    val transportLabel: String,
+)
+
 /**
- * Single seam between the Android UI/platform layer and the shared Rust P2P
- * core (backed by UniFFI in M3+). Runs cleanly offline before native init.
+ * Single seam between the Android UI/platform layer and the live P2P transports
+ * + shared Rust core (`libwhinechat_ffi.so` via UniFFI).
  */
 interface WhineChatEngine {
     val networkSnapshot: StateFlow<NetworkSnapshot>
     val discoveredPeers: StateFlow<List<PeerSummary>>
+    val incomingMessages: SharedFlow<IncomingEngineMessage>
+    val deliveryUpdates: SharedFlow<DeliveryUpdate>
 
     suspend fun start()
+    suspend fun configureIdentity(seedHex: String, profile: IdentityProfile, publicTags: List<String>)
+    suspend fun subscribeGroupTopic(groupId: String, groupKeyHex: String)
+    suspend fun registerPeerContact(
+        peerKeyHex: String,
+        x25519PubHex: String,
+        displayName: String,
+        lanHost: String? = null,
+        lanPort: Int? = null,
+    )
     suspend fun setMeshMode(mode: MeshMode)
     suspend fun requestFullNodeUpgrade(): Boolean
     suspend fun downgradeToHelper()
     suspend fun refreshReachability()
+    suspend fun refreshPermissionsAndTransports()
     suspend fun enqueueMessage(
         threadId: String,
+        senderKeyHex: String,
+        senderName: String,
+        body: String,
+        sequenceNumber: Long,
+    ): ChatMessage
+    suspend fun sendEncryptedMessage(
+        threadId: String,
+        targetKeyOrGroupId: String,
+        isGroup: Boolean,
+        groupKeyHex: String?,
         senderKeyHex: String,
         senderName: String,
         body: String,
@@ -41,11 +88,13 @@ interface WhineChatEngine {
     suspend fun pairNodeByCode(pairingCode: String): Result<String>
     suspend fun syncInstances(entries: List<InstanceEntry>)
     suspend fun exportSignedPeerBundle(): String
+    fun startLocalApkServer(): String?
+    fun stopLocalApkServer()
 }
 
 /**
- * Local-only offline implementation used during M1/M2 and as a graceful
- * fallback when the native core cannot load on an unsupported environment.
+ * Local-only offline implementation used in JVM unit/screenshot tests and as a
+ * clean fallback when Android runtime services are absent.
  */
 class LocalOfflineEngine : WhineChatEngine {
     private val _snapshot = MutableStateFlow(
@@ -56,11 +105,12 @@ class LocalOfflineEngine : WhineChatEngine {
             nodeTier = NodeTier.HELPER,
             reachability = ReachabilityClass.UNKNOWN,
             transports = listOf(
-                TransportStatusItem("direct_ip", "Direct TCP / QUIC", 1, false, statusNote = "Idle"),
+                TransportStatusItem("direct_ip", "Direct TCP / LAN", 1, false, statusNote = "Idle"),
                 TransportStatusItem("ble_mesh", "Bluetooth mesh", 1, false, statusNote = "Waiting for permission"),
-                TransportStatusItem("mdns", "Local Wi-Fi (mDNS)", 1, false, statusNote = "No local peers"),
-                TransportStatusItem("libp2p", "Internet overlay", 2, false, statusNote = "Offline"),
-                TransportStatusItem("nostr", "Public relays", 2, false, statusNote = "Offline"),
+                TransportStatusItem("mdns", "Local Wi-Fi (mDNS)", 1, false, statusNote = "Idle"),
+                TransportStatusItem("nostr", "Public relays (Nostr)", 2, false, statusNote = "Offline"),
+                TransportStatusItem("dht", "Internet overlay (DHT)", 2, false, statusNote = "Offline"),
+                TransportStatusItem("stun", "STUN reachability", 1, false, statusNote = "Offline"),
             ),
         ),
     )
@@ -69,7 +119,22 @@ class LocalOfflineEngine : WhineChatEngine {
     private val _peers = MutableStateFlow<List<PeerSummary>>(emptyList())
     override val discoveredPeers: StateFlow<List<PeerSummary>> = _peers.asStateFlow()
 
+    private val _incoming = MutableSharedFlow<IncomingEngineMessage>(extraBufferCapacity = 32)
+    override val incomingMessages: SharedFlow<IncomingEngineMessage> = _incoming.asSharedFlow()
+
+    private val _delivery = MutableSharedFlow<DeliveryUpdate>(extraBufferCapacity = 32)
+    override val deliveryUpdates: SharedFlow<DeliveryUpdate> = _delivery.asSharedFlow()
+
     override suspend fun start() = Unit
+    override suspend fun configureIdentity(seedHex: String, profile: IdentityProfile, publicTags: List<String>) = Unit
+    override suspend fun subscribeGroupTopic(groupId: String, groupKeyHex: String) = Unit
+    override suspend fun registerPeerContact(
+        peerKeyHex: String,
+        x25519PubHex: String,
+        displayName: String,
+        lanHost: String?,
+        lanPort: Int?,
+    ) = Unit
 
     override suspend fun setMeshMode(mode: MeshMode) {
         _snapshot.update { current ->
@@ -109,10 +174,12 @@ class LocalOfflineEngine : WhineChatEngine {
         _snapshot.update {
             it.copy(
                 reachability = ReachabilityClass.UNKNOWN,
-                plainStatusSentence = "Reachability checks need an active internet connection.",
+                plainStatusSentence = "No internet right now — Bluetooth & local Wi-Fi mesh stay ready.",
             )
         }
     }
+
+    override suspend fun refreshPermissionsAndTransports() = Unit
 
     override suspend fun enqueueMessage(
         threadId: String,
@@ -133,6 +200,17 @@ class LocalOfflineEngine : WhineChatEngine {
         mailboxCopies = 0,
         createdAtEpochSec = System.currentTimeMillis() / 1000L,
     )
+
+    override suspend fun sendEncryptedMessage(
+        threadId: String,
+        targetKeyOrGroupId: String,
+        isGroup: Boolean,
+        groupKeyHex: String?,
+        senderKeyHex: String,
+        senderName: String,
+        body: String,
+        sequenceNumber: Long,
+    ): ChatMessage = enqueueMessage(threadId, senderKeyHex, senderName, body, sequenceNumber)
 
     override suspend fun setMaxCensorshipResistance(enabled: Boolean) {
         _snapshot.update {
@@ -176,4 +254,7 @@ class LocalOfflineEngine : WhineChatEngine {
     override suspend fun syncInstances(entries: List<InstanceEntry>) = Unit
 
     override suspend fun exportSignedPeerBundle(): String = "whinechat-peer-bundle-v1:offline"
+
+    override fun startLocalApkServer(): String? = null
+    override fun stopLocalApkServer() = Unit
 }

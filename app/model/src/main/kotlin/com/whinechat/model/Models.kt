@@ -249,6 +249,10 @@ data class NetworkSnapshot(
     val wifiAwareSupported: Boolean = false,
     val gatewayIp: String = "",
     val suggestedPort: Int = 4001,
+    val missingPermissions: List<String> = emptyList(),
+    val externalAddress: String = "",
+    val localListenAddress: String = "",
+    val coreInfo: String = "",
     val transports: List<TransportStatusItem> = emptyList(),
 )
 

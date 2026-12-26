@@ -1,0 +1,291 @@
+package com.whinechat.network
+
+import com.whinechat.model.InstanceEntry
+import com.whinechat.model.MatchExplanation
+import com.whinechat.model.PeerSummary
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonArray
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Persistent TLS WebSocket transport speaking NIP-01 over real public Nostr
+ * relays from `instances.json`. All published events are signed with real
+ * BIP-340 Schnorr signatures via [NativeCryptoBridge.signNostrEventJson].
+ */
+class NostrRelayTransport(
+    private val onPeerDiscovered: (peer: PeerSummary, x25519Hex: String) -> Unit,
+    private val onIncomingCipherEnvelope: (envelopeJson: String) -> Unit,
+    private val onRelayAcceptedEvent: (eventId: String, msgIdHint: String?) -> Unit,
+    private val onStatusChanged: (connectedCount: Int, totalTarget: Int, latencyMs: Int, note: String) -> Unit,
+) {
+    private val json = Json { ignoreUnknownKeys = true }
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .pingInterval(30, TimeUnit.SECONDS)
+        .build()
+
+    private val sockets = ConcurrentHashMap<String, WebSocket>()
+    private val latencies = ConcurrentHashMap<String, Int>()
+    private val pendingEventMsgIds = ConcurrentHashMap<String, String>()
+    private val inboxTopics = ConcurrentHashMap.newKeySet<String>()
+    private val targetCount = AtomicInteger(3)
+    private var localSeedHex: String = ""
+    private var localEd25519Hex: String = ""
+    private var poolUrls: List<String> = emptyList()
+
+    fun configureIdentity(seedHex: String, ed25519Hex: String) {
+        localSeedHex = seedHex
+        localEd25519Hex = ed25519Hex
+        if (ed25519Hex.isNotBlank()) {
+            inboxTopics.add("dm-${ed25519Hex.take(16)}")
+            refreshInboxSubscriptions()
+        }
+    }
+
+    fun addInboxTopic(topic: String) {
+        if (topic.isBlank()) return
+        if (inboxTopics.add(topic)) {
+            refreshInboxSubscriptions()
+        }
+    }
+
+    fun start(instances: List<InstanceEntry>, maxRelays: Int = 3) {
+        poolUrls = instances
+            .filter { it.enabled && it.kind == "nostr" && it.address.startsWith("wss://") }
+            .map { it.address.trim() }
+            .distinct()
+        if (poolUrls.isEmpty()) {
+            onStatusChanged(0, 0, 0, "No relays enabled")
+            return
+        }
+        val target = maxRelays.coerceAtMost(poolUrls.size)
+        targetCount.set(target)
+        val chosen = poolUrls.take(target)
+        sockets.keys.filter { it !in chosen }.forEach { url ->
+            sockets.remove(url)?.close(1000, "rotation")
+        }
+        onStatusChanged(sockets.size, target, medianLatency(), if (sockets.isEmpty()) "Connecting…" else "Connected (${sockets.size}/$target relays)")
+        chosen.forEach { url ->
+            if (!sockets.containsKey(url)) connectRelay(url)
+        }
+    }
+
+    private fun connectRelay(url: String) {
+        val startedNs = System.nanoTime()
+        val req = Request.Builder().url(url).build()
+        val ws = client.newWebSocket(
+            req,
+            object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    val rtt = ((System.nanoTime() - startedNs) / 1_000_000L).toInt().coerceAtLeast(1)
+                    latencies[url] = rtt
+                    sockets[url] = webSocket
+                    subscribeDiscovery(webSocket)
+                    subscribeInbox(webSocket)
+                    emitStatus()
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    handleRelayMessage(text)
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    sockets.remove(url)
+                    latencies.remove(url)
+                    emitStatus()
+                    // Try next fallback relay from pool if available.
+                    val replacement = poolUrls.firstOrNull { !sockets.containsKey(it) && it != url }
+                    if (replacement != null && sockets.size < targetCount.get()) {
+                        connectRelay(replacement)
+                    }
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    sockets.remove(url)
+                    latencies.remove(url)
+                    emitStatus()
+                }
+            },
+        )
+        sockets[url] = ws
+    }
+
+    private fun subscribeDiscovery(ws: WebSocket) {
+        val req = buildJsonArray {
+            add("REQ")
+            add("wc-disc")
+            add(
+                buildJsonObject {
+                    put("kinds", buildJsonArray { add(30078) })
+                    put("#t", buildJsonArray { add("whinechat") })
+                    put("limit", 30)
+                },
+            )
+        }.toString()
+        ws.send(req)
+    }
+
+    private fun subscribeInbox(ws: WebSocket) {
+        if (inboxTopics.isEmpty()) return
+        val req = buildJsonArray {
+            add("REQ")
+            add("wc-inbox")
+            add(
+                buildJsonObject {
+                    put("kinds", buildJsonArray { add(30079) })
+                    put("#t", buildJsonArray { inboxTopics.forEach { add(it) } })
+                    put("limit", 50)
+                },
+            )
+        }.toString()
+        ws.send(req)
+    }
+
+    private fun refreshInboxSubscriptions() {
+        sockets.values.forEach { subscribeInbox(it) }
+    }
+
+    fun publishPresence(displayName: String, fp: String, ed25519Hex: String, x25519Hex: String, publicTags: List<String>) {
+        if (localSeedHex.length != 64 || sockets.isEmpty()) return
+        val content = buildJsonObject {
+            put("name", displayName)
+            put("fp", fp)
+            put("ed25519", ed25519Hex)
+            put("x25519", x25519Hex)
+            put("tags", buildJsonArray { publicTags.take(12).forEach { add(it) } })
+        }.toString()
+        val tagsJson = buildJsonArray {
+            addJsonArray { add("d"); add("whinechat-presence") }
+            addJsonArray { add("t"); add("whinechat") }
+        }.toString()
+        val signed = NativeCryptoBridge.signNostrEventJson(
+            seedHex = localSeedHex,
+            createdAt = System.currentTimeMillis() / 1000L,
+            kind = 30078,
+            tagsJson = tagsJson,
+            content = content,
+        )
+        if (signed.isNotBlank()) broadcastEvent(signed, null)
+    }
+
+    fun publishEncryptedEnvelope(targetTopic: String, msgId: String, envelopeJson: String): Boolean {
+        if (localSeedHex.length != 64 || sockets.isEmpty()) return false
+        val tagsJson = buildJsonArray {
+            addJsonArray { add("d"); add(msgId) }
+            addJsonArray { add("t"); add(targetTopic) }
+        }.toString()
+        val signed = NativeCryptoBridge.signNostrEventJson(
+            seedHex = localSeedHex,
+            createdAt = System.currentTimeMillis() / 1000L,
+            kind = 30079,
+            tagsJson = tagsJson,
+            content = envelopeJson,
+        )
+        if (signed.isBlank()) return false
+        return broadcastEvent(signed, msgId)
+    }
+
+    private fun broadcastEvent(signedEventJson: String, msgIdHint: String?): Boolean {
+        val eventId = runCatching {
+            json.parseToJsonElement(signedEventJson).jsonObject["id"]?.jsonPrimitive?.content
+        }.getOrNull()
+        if (!eventId.isNullOrBlank() && !msgIdHint.isNullOrBlank()) {
+            pendingEventMsgIds[eventId] = msgIdHint
+        }
+        val frame = "[\"EVENT\",$signedEventJson]"
+        var sent = 0
+        sockets.values.forEach { ws ->
+            if (ws.send(frame)) sent += 1
+        }
+        return sent > 0
+    }
+
+    private fun handleRelayMessage(text: String) {
+        val arr = runCatching { json.parseToJsonElement(text).jsonArray }.getOrNull() ?: return
+        val type = arr.getOrNull(0)?.jsonPrimitive?.content ?: return
+        when (type) {
+            "EVENT" -> {
+                val ev = arr.getOrNull(2)?.jsonObject ?: return
+                val kind = ev["kind"]?.jsonPrimitive?.content?.toIntOrNull() ?: return
+                val content = ev["content"]?.jsonPrimitive?.content ?: return
+                val createdAt = ev["created_at"]?.jsonPrimitive?.longOrNull ?: (System.currentTimeMillis() / 1000L)
+                if (kind == 30078) {
+                    val body = runCatching { json.parseToJsonElement(content).jsonObject }.getOrNull() ?: return
+                    val ed = body["ed25519"]?.jsonPrimitive?.content ?: return
+                    if (ed == localEd25519Hex) return
+                    val x = body["x25519"]?.jsonPrimitive?.content ?: ed
+                    val name = body["name"]?.jsonPrimitive?.content ?: "Peer"
+                    val fp = body["fp"]?.jsonPrimitive?.content ?: ed.take(4).uppercase()
+                    val tags = body["tags"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content } ?: emptyList()
+                    onPeerDiscovered(
+                        PeerSummary(
+                            publicKeyHex = ed,
+                            displayName = name,
+                            shortFingerprint = fp,
+                            tags = tags,
+                            coarseLocationLabel = "Public relay",
+                            hopCount = 1,
+                            isNearbyRadio = false,
+                            matchExplanation = MatchExplanation(emptyList(), "Public relay", 1.0f),
+                            lastSeenEpochSec = createdAt,
+                        ),
+                        x,
+                    )
+                } else if (kind == 30079) {
+                    onIncomingCipherEnvelope(content)
+                }
+            }
+
+            "OK" -> {
+                val eventId = arr.getOrNull(1)?.jsonPrimitive?.content ?: return
+                val ok = arr.getOrNull(2)?.jsonPrimitive?.booleanOrNull == true
+                if (ok) {
+                    val msgHint = pendingEventMsgIds.remove(eventId)
+                    onRelayAcceptedEvent(eventId, msgHint)
+                }
+            }
+        }
+    }
+
+    fun connectedCount(): Int = latencies.size
+
+    private fun medianLatency(): Int {
+        val vals = latencies.values.sorted()
+        return if (vals.isEmpty()) 0 else vals[vals.size / 2]
+    }
+
+    private fun emitStatus() {
+        val connected = latencies.size
+        val target = targetCount.get().coerceAtLeast(1)
+        val note = when {
+            connected > 0 -> "Connected ($connected/$target relays)"
+            poolUrls.isEmpty() -> "No relays enabled"
+            else -> "Offline / retrying"
+        }
+        onStatusChanged(connected, target, medianLatency(), note)
+    }
+
+    fun stop() {
+        sockets.values.forEach { runCatching { it.close(1000, "stop") } }
+        sockets.clear()
+        latencies.clear()
+        pendingEventMsgIds.clear()
+    }
+}

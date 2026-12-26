@@ -1,5 +1,6 @@
 package com.whinechat.network
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.bluetooth.BluetoothAdapter
@@ -7,23 +8,23 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.le.AdvertiseCallback
 import android.bluetooth.le.AdvertiseData
 import android.bluetooth.le.AdvertiseSettings
+import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
+import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.ParcelUuid
+import androidx.core.content.ContextCompat
 import java.util.UUID
 
 /**
- * Hardware-offloaded BLE Mesh Presence adapter.
- *
- * Uses controller-side ScanFilter matching our 16-bit service UUID prefix,
- * batched scan results (`setReportDelay`), and PendingIntent wakeups so
- * Helper mode runs WITHOUT a foreground service on supported Android versions.
- * Extended advertising and LE Coded PHY are runtime-detected with automatic
- * fallback to legacy 1M PHY.
+ * Hardware-offloaded BLE Mesh Presence adapter with explicit runtime
+ * permission checks, Bluetooth state detection, foreground scan callbacks,
+ * and clean start/stop lifecycle.
  */
 class BleMeshPresenceAdapter(private val context: Context) {
     private val serviceUuid: ParcelUuid =
@@ -31,6 +32,10 @@ class BleMeshPresenceAdapter(private val context: Context) {
 
     private val adapter: BluetoothAdapter?
         get() = (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+
+    private var activeScanCallback: ScanCallback? = null
+    private var activeAdvertiseCallback: AdvertiseCallback? = null
+    private var pendingScanIntent: PendingIntent? = null
 
     val isCodedPhySupported: Boolean
         get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
@@ -40,8 +45,62 @@ class BleMeshPresenceAdapter(private val context: Context) {
         get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             (adapter?.isLeExtendedAdvertisingSupported == true)
 
+    fun hasBlePermissions(): Boolean {
+        val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            listOf(
+                Manifest.permission.BLUETOOTH_SCAN,
+                Manifest.permission.BLUETOOTH_ADVERTISE,
+                Manifest.permission.BLUETOOTH_CONNECT,
+            )
+        } else {
+            listOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+        return perms.all {
+            ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    fun isBluetoothEnabled(): Boolean = runCatching {
+        adapter?.isEnabled == true
+    }.getOrDefault(false)
+
+    @SuppressLint("MissingPermission")
+    fun startForegroundScan(onBeacon: (beaconHex: String, rssi: Int) -> Unit): Boolean {
+        if (!hasBlePermissions() || !isBluetoothEnabled()) return false
+        val scanner = adapter?.bluetoothLeScanner ?: return false
+        stopForegroundScan()
+
+        val filter = ScanFilter.Builder()
+            .setServiceUuid(serviceUuid)
+            .build()
+        val settingsBuilder = ScanSettings.Builder()
+            .setScanMode(ScanSettings.SCAN_MODE_LOW_POWER)
+            .setReportDelay(0L)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isCodedPhySupported) {
+            settingsBuilder.setLegacy(false).setPhy(ScanSettings.PHY_LE_ALL_SUPPORTED)
+        }
+
+        val callback = object : ScanCallback() {
+            override fun onScanResult(callbackType: Int, result: ScanResult) {
+                val data = result.scanRecord?.getServiceData(serviceUuid) ?: return
+                val hex = data.joinToString("") { "%02x".format(it) }
+                onBeacon(hex, result.rssi)
+            }
+
+            override fun onBatchScanResults(results: MutableList<ScanResult>) {
+                results.forEach { onScanResult(ScanSettings.CALLBACK_TYPE_ALL_MATCHES, it) }
+            }
+        }
+        return runCatching {
+            activeScanCallback = callback
+            scanner.startScan(listOf(filter), settingsBuilder.build(), callback)
+            true
+        }.getOrDefault(false)
+    }
+
     @SuppressLint("MissingPermission")
     fun startBackgroundFilteredScan(reportDelayMs: Long = 15_000L): Boolean {
+        if (!hasBlePermissions() || !isBluetoothEnabled()) return false
         val scanner = adapter?.bluetoothLeScanner ?: return false
         val filter = ScanFilter.Builder()
             .setServiceUuid(serviceUuid)
@@ -62,6 +121,7 @@ class BleMeshPresenceAdapter(private val context: Context) {
         }
         val pending = PendingIntent.getBroadcast(context, 4102, intent, flags)
         return runCatching {
+            pendingScanIntent = pending
             scanner.startScan(listOf(filter), settingsBuilder.build(), pending)
             true
         }.getOrDefault(false)
@@ -69,10 +129,12 @@ class BleMeshPresenceAdapter(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     fun advertiseRotatingBeacon(beaconBytes: ByteArray): Boolean {
+        if (!hasBlePermissions() || !isBluetoothEnabled()) return false
         val adv = adapter?.bluetoothLeAdvertiser ?: return false
+        stopAdvertising()
         val settings = AdvertiseSettings.Builder()
             .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_POWER)
-            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_LOW)
+            .setTxPowerLevel(AdvertiseSettings.TX_POWER_LOW)
             .setConnectable(true)
             .build()
         val data = AdvertiseData.Builder()
@@ -80,14 +142,36 @@ class BleMeshPresenceAdapter(private val context: Context) {
             .addServiceUuid(serviceUuid)
             .addServiceData(serviceUuid, beaconBytes.take(16).toByteArray())
             .build()
+        val cb = object : AdvertiseCallback() {}
         return runCatching {
-            adv.startAdvertising(
-                settings,
-                data,
-                object : AdvertiseCallback() {},
-            )
+            activeAdvertiseCallback = cb
+            adv.startAdvertising(settings, data, cb)
             true
         }.getOrDefault(false)
+    }
+
+    @SuppressLint("MissingPermission")
+    fun stopForegroundScan() {
+        val cb = activeScanCallback ?: return
+        activeScanCallback = null
+        runCatching { adapter?.bluetoothLeScanner?.stopScan(cb) }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun stopAdvertising() {
+        val cb = activeAdvertiseCallback ?: return
+        activeAdvertiseCallback = null
+        runCatching { adapter?.bluetoothLeAdvertiser?.stopAdvertising(cb) }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun stop() {
+        stopForegroundScan()
+        stopAdvertising()
+        pendingScanIntent?.let { pi ->
+            runCatching { adapter?.bluetoothLeScanner?.stopScan(pi) }
+        }
+        pendingScanIntent = null
     }
 
     companion object {

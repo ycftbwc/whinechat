@@ -36,6 +36,8 @@ class LocalIdentityRepository(
     private val dedicatedNodeKey = booleanPreferencesKey("dedicated_node")
     private val passwordHashKey = stringPreferencesKey("password_verifier")
     private val recoveryPhraseKey = stringPreferencesKey("recovery_phrase_enc")
+    private val seedKey = stringPreferencesKey("identity_seed_hex")
+    private val totpSecretKey = stringPreferencesKey("totp_secret_b32")
 
     val isOnboarded: Flow<Boolean> = context.identityStore.data.map { it[onboardedKey] ?: false }
     val isDedicatedNode: Flow<Boolean> = context.identityStore.data.map { it[dedicatedNodeKey] ?: false }
@@ -49,12 +51,19 @@ class LocalIdentityRepository(
         password: String,
         bio: String = "",
         avatarSeed: Int = 0,
+        seedHexOverride: String? = null,
+        ed25519HexOverride: String? = null,
+        x25519HexOverride: String? = null,
+        fingerprintOverride: String? = null,
+        recoveryPhraseOverride: String? = null,
+        totpSecretOverride: String? = null,
     ): IdentityProfile {
         val cleanName = displayName.trim().ifBlank { "Traveler" }
         val rng = SecureRandom()
-        val pubHex = generatePublicHex(rng)
-        val x25519Hex = generatePublicHex(rng)
-        val fp = shortFingerprint(pubHex)
+        val seedHex = seedHexOverride?.takeIf { it.length == 64 } ?: ByteArray(32).also { rng.nextBytes(it) }.joinToString("") { "%02x".format(it) }
+        val pubHex = ed25519HexOverride?.takeIf { it.length == 64 } ?: generatePublicHex(rng)
+        val x25519Hex = x25519HexOverride?.takeIf { it.length == 64 } ?: generatePublicHex(rng)
+        val fp = fingerprintOverride?.takeIf { it.isNotBlank() } ?: shortFingerprint(pubHex)
         val created = IdentityProfile(
             publicKeyHex = pubHex,
             x25519PublicKeyHex = x25519Hex,
@@ -67,16 +76,35 @@ class LocalIdentityRepository(
             location = CoarseLocation(visibility = VisibilityLevel.PRIVATE),
         )
         val verifier = hashPassword(password)
-        val phrase = generateFallbackWords(rng)
+        val phrase = recoveryPhraseOverride?.takeIf { it.isNotBlank() } ?: generateFallbackWords(rng)
         val encryptedPhrase = keystore.exportEncryptedBytes(phrase.toByteArray(), password)
+        val totpSecret = totpSecretOverride?.takeIf { it.isNotBlank() } ?: generateBase32Secret(rng)
         context.identityStore.edit { prefs ->
             prefs[profileKey] = json.encodeToString(created)
             prefs[passwordHashKey] = verifier
             prefs[recoveryPhraseKey] = encryptedPhrase
+            prefs[seedKey] = seedHex
+            prefs[totpSecretKey] = totpSecret
             prefs[onboardedKey] = true
             prefs[dedicatedNodeKey] = false
         }
         return created
+    }
+
+    suspend fun getOrCreateSeedHex(): String {
+        val existing = context.identityStore.data.first()[seedKey]
+        if (!existing.isNullOrBlank() && existing.length == 64) return existing
+        val generated = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+        context.identityStore.edit { it[seedKey] = generated }
+        return generated
+    }
+
+    suspend fun getOrCreateTotpSecret(generator: (() -> String)? = null): String {
+        val existing = context.identityStore.data.first()[totpSecretKey]
+        if (!existing.isNullOrBlank()) return existing
+        val generated = generator?.invoke()?.takeIf { it.isNotBlank() } ?: generateBase32Secret(SecureRandom())
+        context.identityStore.edit { it[totpSecretKey] = generated }
+        return generated
     }
 
     suspend fun enableDedicatedNodeMode() {
@@ -160,5 +188,23 @@ class LocalIdentityRepository(
             "cedar", "marble", "orbit", "pebble", "summit", "timber", "voyage", "zenith",
         )
         return (0 until 12).joinToString(" ") { words[rng.nextInt(words.size)] }
+    }
+
+    private fun generateBase32Secret(rng: SecureRandom): String {
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+        val bytes = ByteArray(20).also { rng.nextBytes(it) }
+        val sb = StringBuilder()
+        var buffer = 0
+        var bitsLeft = 0
+        for (b in bytes) {
+            buffer = (buffer shl 8) or (b.toInt() and 0xFF)
+            bitsLeft += 8
+            while (bitsLeft >= 5) {
+                sb.append(alphabet[(buffer shr (bitsLeft - 5)) and 0x1F])
+                bitsLeft -= 5
+            }
+        }
+        if (bitsLeft > 0) sb.append(alphabet[(buffer shl (5 - bitsLeft)) and 0x1F])
+        return sb.toString()
     }
 }

@@ -32,15 +32,25 @@ object ConstellationIcons {
         pathBuilder = build,
     ).build()
 
+    private fun PathBuilder.circleOutline(cx: Float, cy: Float, r: Float) {
+        moveTo(cx - r, cy)
+        arcTo(cx - r, cy - r, cx + r, cy + r, 180f, 180f, false)
+        arcTo(cx - r, cy - r, cx + r, cy + r, 0f, 180f, false)
+        close()
+    }
+
     val Discover: ImageVector by lazy {
         roundedIcon("Discover") {
-            moveTo(6f, 7f)
-            lineTo(12f, 5f)
-            lineTo(18f, 10f)
-            lineTo(11f, 18f)
-            lineTo(6f, 7f)
-            moveTo(12f, 5f)
-            lineTo(11f, 18f)
+            // Clean 3-node connected constellation (triangle + distinct circular star nodes)
+            moveTo(7.4f, 14.3f)
+            lineTo(11.1f, 8.7f)
+            moveTo(13.3f, 8.6f)
+            lineTo(16.6f, 13.7f)
+            moveTo(8.3f, 16.0f)
+            lineTo(15.6f, 15.8f)
+            circleOutline(12f, 6.8f, 2.1f)
+            circleOutline(6.2f, 16.1f, 2.1f)
+            circleOutline(17.8f, 15.7f, 2.1f)
         }
     }
 
@@ -84,28 +94,42 @@ object ConstellationIcons {
     }
 
     val Settings: ImageVector by lazy {
+        // Continuous 8-tooth notched cogwheel gear contour + inner axle ring
         roundedIcon("Settings") {
-            moveTo(12f, 8f)
-            curveTo(14.2f, 8f, 16f, 9.8f, 16f, 12f)
-            curveTo(16f, 14.2f, 14.2f, 16f, 12f, 16f)
-            curveTo(9.8f, 16f, 8f, 14.2f, 8f, 12f)
-            curveTo(8f, 9.8f, 9.8f, 8f, 12f, 8f)
-            moveTo(12f, 3f)
-            lineTo(12f, 5f)
-            moveTo(12f, 19f)
-            lineTo(12f, 21f)
-            moveTo(3f, 12f)
-            lineTo(5f, 12f)
-            moveTo(19f, 12f)
-            lineTo(21f, 12f)
-            moveTo(5.6f, 5.6f)
-            lineTo(7f, 7f)
-            moveTo(17f, 17f)
-            lineTo(18.4f, 18.4f)
-            moveTo(18.4f, 5.6f)
-            lineTo(17f, 7f)
-            moveTo(7f, 17f)
-            lineTo(5.6f, 18.4f)
+            moveTo(10.6f, 3.0f)
+            lineTo(13.4f, 3.0f)
+            lineTo(14.0f, 5.4f)
+            lineTo(16.1f, 6.3f)
+            lineTo(18.2f, 5.0f)
+            lineTo(20.1f, 6.9f)
+            lineTo(18.8f, 9.0f)
+            lineTo(19.6f, 10.6f)
+            lineTo(21.5f, 11.1f)
+            lineTo(21.5f, 13.4f)
+            lineTo(19.3f, 14.0f)
+            lineTo(18.5f, 15.8f)
+            lineTo(19.8f, 17.8f)
+            lineTo(17.9f, 19.7f)
+            lineTo(15.9f, 18.4f)
+            lineTo(14.1f, 19.2f)
+            lineTo(13.5f, 21.4f)
+            lineTo(10.7f, 21.4f)
+            lineTo(10.1f, 19.2f)
+            lineTo(8.3f, 18.4f)
+            lineTo(6.3f, 19.7f)
+            lineTo(4.4f, 17.8f)
+            lineTo(5.7f, 15.8f)
+            lineTo(4.9f, 14.0f)
+            lineTo(2.7f, 13.4f)
+            lineTo(2.7f, 10.9f)
+            lineTo(4.9f, 10.3f)
+            lineTo(5.7f, 8.5f)
+            lineTo(4.4f, 6.5f)
+            lineTo(6.3f, 4.6f)
+            lineTo(8.3f, 5.9f)
+            lineTo(10.0f, 5.1f)
+            close()
+            circleOutline(12.1f, 12.2f, 3.0f)
         }
     }
 
@@ -244,17 +268,16 @@ object ConstellationIcons {
 
     val GraphView: ImageVector by lazy {
         roundedIcon("GraphView") {
-            moveTo(5f, 6f)
-            lineTo(12f, 12f)
-            lineTo(19f, 7f)
-            moveTo(12f, 12f)
-            lineTo(12f, 19f)
-            moveTo(5f, 6f)
-            lineTo(6.5f, 6f)
-            moveTo(19f, 7f)
-            lineTo(19.5f, 7f)
-            moveTo(12f, 19f)
-            lineTo(12.5f, 19f)
+            moveTo(7.4f, 7.6f)
+            lineTo(10.6f, 10.6f)
+            moveTo(13.6f, 10.8f)
+            lineTo(16.6f, 8.2f)
+            moveTo(12f, 14.0f)
+            lineTo(12f, 16.9f)
+            circleOutline(6f, 6.4f, 2f)
+            circleOutline(18f, 7f, 2f)
+            circleOutline(12f, 12f, 2f)
+            circleOutline(12f, 19f, 2f)
         }
     }
 
@@ -304,15 +327,103 @@ object ConstellationIcons {
 
     val Share: ImageVector by lazy {
         roundedIcon("Share") {
-            moveTo(16f, 6f)
-            lineTo(8f, 12f)
-            lineTo(16f, 18f)
-            moveTo(17f, 5f)
-            lineTo(18f, 6f)
-            moveTo(17f, 17f)
-            lineTo(18f, 18f)
-            moveTo(6f, 12f)
-            lineTo(7f, 12f)
+            moveTo(7.9f, 10.9f)
+            lineTo(16.1f, 6.9f)
+            moveTo(7.9f, 13.1f)
+            lineTo(16.1f, 17.1f)
+            circleOutline(6f, 12f, 2.2f)
+            circleOutline(18f, 6f, 2.2f)
+            circleOutline(18f, 18f, 2.2f)
+        }
+    }
+
+    val QrScan: ImageVector by lazy {
+        roundedIcon("QrScan") {
+            moveTo(4f, 8f)
+            lineTo(4f, 5f)
+            lineTo(8f, 5f)
+            moveTo(16f, 5f)
+            lineTo(20f, 5f)
+            lineTo(20f, 8f)
+            moveTo(4f, 16f)
+            lineTo(4f, 19f)
+            lineTo(8f, 19f)
+            moveTo(16f, 19f)
+            lineTo(20f, 19f)
+            lineTo(20f, 16f)
+            moveTo(5f, 12f)
+            lineTo(19f, 12f)
+        }
+    }
+
+    val Copy: ImageVector by lazy {
+        roundedIcon("Copy") {
+            moveTo(9f, 9f)
+            lineTo(19f, 9f)
+            lineTo(19f, 20f)
+            lineTo(9f, 20f)
+            close()
+            moveTo(5f, 15f)
+            lineTo(5f, 4f)
+            lineTo(15f, 4f)
+        }
+    }
+
+    val NewChat: ImageVector by lazy {
+        roundedIcon("NewChat") {
+            moveTo(5f, 5f)
+            lineTo(19f, 5f)
+            curveTo(20f, 5f, 20f, 5f, 20f, 6f)
+            lineTo(20f, 15f)
+            curveTo(20f, 16f, 20f, 16f, 19f, 16f)
+            lineTo(9f, 16f)
+            lineTo(5f, 19.5f)
+            close()
+            moveTo(12f, 8f)
+            lineTo(12f, 13f)
+            moveTo(9.5f, 10.5f)
+            lineTo(14.5f, 10.5f)
+        }
+    }
+
+    val Visibility: ImageVector by lazy {
+        roundedIcon("Visibility") {
+            moveTo(2.5f, 12f)
+            curveTo(5f, 7.5f, 8.3f, 6f, 12f, 6f)
+            curveTo(15.7f, 6f, 19f, 7.5f, 21.5f, 12f)
+            curveTo(19f, 16.5f, 15.7f, 18f, 12f, 18f)
+            curveTo(8.3f, 18f, 5f, 16.5f, 2.5f, 12f)
+            circleOutline(12f, 12f, 2.8f)
+        }
+    }
+
+    val VisibilityOff: ImageVector by lazy {
+        roundedIcon("VisibilityOff") {
+            moveTo(3f, 3f)
+            lineTo(21f, 21f)
+            moveTo(9.5f, 6.4f)
+            curveTo(10.3f, 6.1f, 11.2f, 6f, 12f, 6f)
+            curveTo(15.7f, 6f, 19f, 7.5f, 21.5f, 12f)
+            curveTo(20.4f, 13.9f, 19.1f, 15.3f, 17.6f, 16.3f)
+            moveTo(6.3f, 7.8f)
+            curveTo(4.8f, 8.8f, 3.6f, 10.2f, 2.5f, 12f)
+            curveTo(5f, 16.5f, 8.3f, 18f, 12f, 18f)
+            curveTo(13.2f, 18f, 14.3f, 17.8f, 15.3f, 17.4f)
+        }
+    }
+
+    val ResetCenter: ImageVector by lazy {
+        roundedIcon("ResetCenter") {
+            circleOutline(12f, 12f, 5.5f)
+            moveTo(12f, 3f)
+            lineTo(12f, 6f)
+            moveTo(12f, 18f)
+            lineTo(12f, 21f)
+            moveTo(3f, 12f)
+            lineTo(6f, 12f)
+            moveTo(18f, 12f)
+            lineTo(21f, 12f)
+            circleOutline(12f, 12f, 1.4f)
         }
     }
 

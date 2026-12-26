@@ -1,5 +1,6 @@
 package com.whinechat.app
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -17,6 +18,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -40,7 +43,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
@@ -54,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.whinechat.designsystem.ConstellationCard
 import com.whinechat.designsystem.ConstellationIcons
+import com.whinechat.designsystem.ConstellationLogo
 import com.whinechat.designsystem.ConstellationShapes
 import com.whinechat.designsystem.ConstellationSpacing
 import com.whinechat.designsystem.ConstellationTheme
@@ -79,6 +86,7 @@ fun DiscoverScreen(
     onBlockOrMute: (PeerSummary, Boolean) -> Unit,
     onGoToMe: () -> Unit,
     modifier: Modifier = Modifier,
+    networkSummary: String = "",
     initialListView: Boolean = false,
     allowDebugSamplePeers: Boolean = BuildConfig.DEBUG,
 ) {
@@ -148,27 +156,77 @@ fun DiscoverScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = stringResource(R.string.nav_discover),
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onBackground,
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (filteredPeers.isNotEmpty()) {
-                    IconButton(onClick = { showGroupSheet = true }) {
-                        Icon(ConstellationIcons.Group, contentDescription = stringResource(R.string.discover_make_group))
-                    }
-                }
-                IconButton(
-                    onClick = { showList = !showList },
-                    modifier = Modifier.semantics {
-                        contentDescription = if (showList) "Switch to graph view" else "Switch to list view"
-                    },
-                ) {
-                    Icon(
-                        imageVector = if (showList) ConstellationIcons.GraphView else ConstellationIcons.ListView,
-                        contentDescription = null,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
+                modifier = Modifier.weight(1f),
+            ) {
+                ConstellationLogo(size = 32.dp)
+                Column {
+                    Text(
+                        text = stringResource(R.string.nav_discover),
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                    val subtitle = if (networkSummary.isNotBlank()) {
+                        "${activePeers.size} peers · $networkSummary"
+                    } else {
+                        "${activePeers.size} peers found"
+                    }
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (filteredPeers.isNotEmpty()) {
+                IconButton(onClick = { showGroupSheet = true }) {
+                    Icon(ConstellationIcons.Group, contentDescription = stringResource(R.string.discover_make_group))
+                }
+            }
+            // Clear labeled Graph / List toggle pill
+            Surface(
+                shape = ConstellationShapes.Pill,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            ) {
+                Row(
+                    modifier = Modifier.padding(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val graphBg = if (!showList) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                    val graphFg = if (!showList) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                    Surface(
+                        shape = ConstellationShapes.Pill,
+                        color = graphBg,
+                        contentColor = graphFg,
+                        modifier = Modifier.clickable { showList = false },
+                    ) {
+                        Text(
+                            text = "Graph",
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                    val listBg = if (showList) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                    val listFg = if (showList) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                    Surface(
+                        shape = ConstellationShapes.Pill,
+                        color = listBg,
+                        contentColor = listFg,
+                        modifier = Modifier.clickable { showList = true },
+                    ) {
+                        Text(
+                            text = "List",
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
                 }
             }
         }
@@ -297,15 +355,27 @@ fun DiscoverScreen(
                 }
             }
         } else {
-            ConstellationGraphCanvas(
-                graph = laidOutGraph,
-                onTapPeer = { peerId ->
-                    selectedPeer = filteredPeers.firstOrNull { it.publicKeyHex == peerId }
-                },
+            // Strictly bounded & clipped graph card so zoom/pan never bleeds over headers or nav bar.
+            Surface(
+                shape = ConstellationShapes.Card,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f),
-            )
+                    .weight(1f)
+                    .padding(bottom = ConstellationSpacing.Sm)
+                    .clip(ConstellationShapes.Card),
+            ) {
+                ConstellationGraphCanvas(
+                    graph = laidOutGraph,
+                    onTapPeer = { peerId ->
+                        selectedPeer = filteredPeers.firstOrNull { it.publicKeyHex == peerId }
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clipToBounds(),
+                )
+            }
             if (filteredPeers.isEmpty()) {
                 Text(
                     text = "Only your own interests are shown right now. Peers appear here automatically when nearby or online.",
@@ -429,12 +499,12 @@ fun DiscoverScreen(
                         groupTitle = ""
                         groupSelection = emptySet()
                     },
-                    enabled = groupSelection.isNotEmpty(),
+                    enabled = groupTitle.isNotBlank() || groupSelection.isNotEmpty(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = ConstellationSpacing.MinTouchTarget),
                 ) {
-                    Text("Create group (${groupSelection.size})")
+                    Text("Create group (${groupSelection.size + 1})")
                 }
                 Spacer(modifier = Modifier.height(ConstellationSpacing.Lg))
             }
@@ -449,27 +519,34 @@ private fun ConstellationGraphCanvas(
     modifier: Modifier = Modifier,
 ) {
     val extended = ConstellationTheme.extendedColors
-    val labelBg = MaterialTheme.colorScheme.background.copy(alpha = 0.88f)
-    val labelStyle = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onBackground)
+    val labelBg = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+    val labelStyle = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurface)
     val measurer: TextMeasurer = rememberTextMeasurer()
     var panX by remember { mutableFloatStateOf(0f) }
     var panY by remember { mutableFloatStateOf(0f) }
     var zoom by remember { mutableFloatStateOf(1f) }
     val dashed = remember { PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f) }
+    val isTransformed = zoom != 1f || panX != 0f || panY != 0f
 
     Box(
-        modifier = modifier.semantics {
-            contentDescription = "Interest graph with ${graph.nodes.size} nodes. Use the list button for full accessible view."
-        },
+        modifier = modifier
+            .clipToBounds()
+            .semantics {
+                contentDescription = "Interest graph with ${graph.nodes.size} nodes. Use the List button for full accessible view."
+            },
     ) {
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
+                .clipToBounds()
                 .pointerInput(Unit) {
                     detectTransformGestures { _, pan, gestureZoom, _ ->
-                        zoom = (zoom * gestureZoom).coerceIn(0.45f, 2.8f)
-                        panX += pan.x
-                        panY += pan.y
+                        val nextZoom = (zoom * gestureZoom).coerceIn(0.55f, 2.4f)
+                        val maxPanX = size.width * 0.75f * nextZoom
+                        val maxPanY = size.height * 0.75f * nextZoom
+                        zoom = nextZoom
+                        panX = (panX + pan.x).coerceIn(-maxPanX, maxPanX)
+                        panY = (panY + pan.y).coerceIn(-maxPanY, maxPanY)
                     }
                 }
                 .pointerInput(graph) {
@@ -521,7 +598,7 @@ private fun ConstellationGraphCanvas(
                 drawRect(
                     color = labelBg,
                     topLeft = Offset(lx - 3.dp.toPx(), ly - 1.dp.toPx()),
-                    size = androidx.compose.ui.geometry.Size(
+                    size = Size(
                         measured.size.width + 6.dp.toPx(),
                         measured.size.height + 2.dp.toPx(),
                     ),
@@ -530,6 +607,32 @@ private fun ConstellationGraphCanvas(
                     textLayoutResult = measured,
                     topLeft = Offset(lx, ly),
                 )
+            }
+        }
+
+        if (isTransformed) {
+            Surface(
+                shape = ConstellationShapes.Pill,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(ConstellationSpacing.Sm)
+                    .clickable {
+                        zoom = 1f
+                        panX = 0f
+                        panY = 0f
+                    },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(ConstellationIcons.ResetCenter, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Reset", style = MaterialTheme.typography.labelSmall)
+                }
             }
         }
     }

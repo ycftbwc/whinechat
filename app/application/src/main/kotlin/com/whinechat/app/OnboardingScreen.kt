@@ -1,5 +1,8 @@
 package com.whinechat.app
 
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -11,9 +14,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -27,11 +35,17 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
 import com.whinechat.designsystem.ConstellationCard
 import com.whinechat.designsystem.ConstellationIcons
+import com.whinechat.designsystem.ConstellationLogo
 import com.whinechat.designsystem.ConstellationShapes
 import com.whinechat.designsystem.ConstellationSpacing
 import com.whinechat.designsystem.TagPill
@@ -43,11 +57,29 @@ fun OnboardingScreen(
     onDedicatedNode: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     var step by remember { mutableIntStateOf(0) }
     var name by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var selectedTags by remember { mutableStateOf(setOf<String>()) }
-    val starterTags = listOf("Coffee", "Cycling", "Indie rock", "Sci-fi", "Chess", "Photography", "Open source", "Jazz")
+    var showPassword by remember { mutableStateOf(false) }
+    var tagDraft by remember { mutableStateOf("") }
+    var addedTags by remember { mutableStateOf(listOf<String>()) }
+    var permTick by remember { mutableIntStateOf(0) }
+
+    val permLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        permTick += 1
+    }
+
+    val permissionEntries = remember(permTick) {
+        runCatching { PermissionHelper.statusEntries(context) }.getOrDefault(emptyList())
+    }
+    val allGranted = permissionEntries.isNotEmpty() && permissionEntries.all { it.granted }
+
+    BackHandler(enabled = step > 0) {
+        step -= 1
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -62,19 +94,36 @@ fun OnboardingScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(ConstellationSpacing.Lg),
         ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Md),
+            ) {
+                ConstellationLogo(size = 52.dp)
+                Column {
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    Text(
+                        text = "Step ${step + 1} of 3",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
             LinearProgressIndicator(
-                progress = { (step + 1) / 4f },
+                progress = { (step + 1) / 3f },
                 modifier = Modifier.fillMaxWidth(),
-            )
-            Text(
-                text = "Step ${step + 1} of 4",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
             when (step) {
                 0 -> {
-                    Text(stringResource(R.string.onboarding_step1_title), style = MaterialTheme.typography.displaySmall)
+                    Text(
+                        stringResource(R.string.onboarding_step1_title),
+                        style = MaterialTheme.typography.displaySmall,
+                    )
                     Text(
                         stringResource(R.string.onboarding_step1_body),
                         style = MaterialTheme.typography.bodyLarge,
@@ -93,7 +142,16 @@ fun OnboardingScreen(
                         onValueChange = { password = it },
                         label = { Text(stringResource(R.string.onboarding_password_label)) },
                         singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
+                        supportingText = { Text("At least 6 characters to protect local keys.") },
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showPassword = !showPassword }) {
+                                Icon(
+                                    imageVector = if (showPassword) ConstellationIcons.VisibilityOff else ConstellationIcons.Visibility,
+                                    contentDescription = if (showPassword) "Hide password" else "Show password",
+                                )
+                            }
+                        },
                         shape = ConstellationShapes.Field,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -106,61 +164,109 @@ fun OnboardingScreen(
                 }
 
                 1 -> {
-                    Text(stringResource(R.string.onboarding_step2_title), style = MaterialTheme.typography.displaySmall)
                     Text(
-                        stringResource(R.string.onboarding_step2_body),
+                        "Allow nearby permissions",
+                        style = MaterialTheme.typography.displaySmall,
+                    )
+                    Text(
+                        "Grant Bluetooth, Wi-Fi, notifications, and camera upfront so discovery, mesh relay, and QR scanning work right away.",
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     ConstellationCard {
-                        Text("Backup & recovery", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Your identity is stored locally. Keeping an encrypted backup or recovery phrase protects you if this phone is lost.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        permissionEntries.forEach { entry ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = ConstellationSpacing.Sm),
+                                ) {
+                                    Text(entry.label, style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        entry.description,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                TagPill(
+                                    label = if (entry.granted) "Granted" else "Needed",
+                                    highlighted = entry.granted,
+                                )
+                            }
+                        }
                     }
-                }
-
-                2 -> {
-                    Text(stringResource(R.string.onboarding_step3_title), style = MaterialTheme.typography.displaySmall)
-                    Text(
-                        stringResource(R.string.onboarding_step3_body),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
-                        verticalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
-                    ) {
-                        starterTags.forEach { tag ->
-                            val picked = tag in selectedTags
-                            TagPill(
-                                label = tag,
-                                highlighted = picked,
-                                leadingIcon = if (picked) ConstellationIcons.Check else ConstellationIcons.Add,
-                                onClick = {
-                                    selectedTags = if (picked) selectedTags - tag else selectedTags + tag
-                                },
-                            )
+                    if (!allGranted) {
+                        Button(
+                            onClick = { permLauncher.launch(PermissionHelper.requiredRuntimePermissions()) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = ConstellationSpacing.MinTouchTarget),
+                        ) {
+                            Icon(ConstellationIcons.Shield, contentDescription = null)
+                            Spacer(modifier = Modifier.width(ConstellationSpacing.Sm))
+                            Text("Allow all permissions")
                         }
                     }
                 }
 
                 else -> {
-                    Text(stringResource(R.string.onboarding_step4_title), style = MaterialTheme.typography.displaySmall)
                     Text(
-                        stringResource(R.string.onboarding_step4_body),
+                        "Add your interests",
+                        style = MaterialTheme.typography.displaySmall,
+                    )
+                    Text(
+                        "Optional. Type any topics you care about in any language so nearby people can match with you.",
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    ConstellationCard {
-                        Text("Always safe and optional", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "You stay in Helper mode with strict daily battery and data limits. Becoming a full node is always opt-in from Network.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    val addAction = {
+                        val clean = tagDraft.trim()
+                        if (clean.isNotEmpty() && addedTags.none { it.equals(clean, ignoreCase = true) }) {
+                            addedTags = addedTags + clean
+                            tagDraft = ""
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = tagDraft,
+                            onValueChange = { tagDraft = it },
+                            placeholder = { Text("e.g. Cycling, Jazz, Open source") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { addAction() }),
+                            shape = ConstellationShapes.Field,
+                            modifier = Modifier.weight(1f),
                         )
+                        Button(
+                            onClick = addAction,
+                            enabled = tagDraft.isNotBlank(),
+                            modifier = Modifier.heightIn(min = ConstellationSpacing.MinTouchTarget),
+                        ) {
+                            Text("Add")
+                        }
+                    }
+                    if (addedTags.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
+                            verticalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
+                        ) {
+                            addedTags.forEach { tag ->
+                                TagPill(
+                                    label = tag,
+                                    highlighted = true,
+                                    leadingIcon = ConstellationIcons.Close,
+                                    onClick = { addedTags = addedTags.filterNot { it == tag } },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -181,23 +287,13 @@ fun OnboardingScreen(
                         Text(stringResource(R.string.action_back))
                     }
                 }
-                if (step in 1..2) {
-                    OutlinedButton(
-                        onClick = { step += 1 },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = ConstellationSpacing.MinTouchTarget),
-                    ) {
-                        Text(stringResource(R.string.action_skip))
-                    }
-                }
                 val canAdvance = step != 0 || (name.isNotBlank() && password.length >= 6)
                 Button(
                     onClick = {
-                        if (step < 3) {
+                        if (step < 2) {
                             step += 1
                         } else {
-                            onFinish(name.trim(), password, selectedTags.toList())
+                            onFinish(name.trim(), password, addedTags)
                         }
                     },
                     enabled = canAdvance,
@@ -206,11 +302,7 @@ fun OnboardingScreen(
                         .heightIn(min = ConstellationSpacing.MinTouchTarget),
                 ) {
                     Text(
-                        if (step < 3) {
-                            stringResource(R.string.action_continue)
-                        } else {
-                            stringResource(R.string.action_finish)
-                        },
+                        if (step < 2) stringResource(R.string.action_continue) else stringResource(R.string.action_finish),
                     )
                 }
             }

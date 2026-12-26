@@ -37,6 +37,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.service)
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.unifiedpush.connector)
+    implementation(libs.okhttp)
     implementation(libs.jna.android) {
         artifact { type = "aar" }
     }

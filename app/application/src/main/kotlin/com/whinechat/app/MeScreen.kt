@@ -1,15 +1,26 @@
 package com.whinechat.app
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -26,7 +37,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
 import com.whinechat.designsystem.ConstellationCard
 import com.whinechat.designsystem.ConstellationIcons
 import com.whinechat.designsystem.ConstellationShapes
@@ -38,7 +53,6 @@ import com.whinechat.designsystem.VisibilityBadge
 import com.whinechat.model.IdentityProfile
 import com.whinechat.model.PassiveSignalItem
 import com.whinechat.model.TagItem
-import com.whinechat.model.TagSuggestion
 import com.whinechat.model.VisibilityLevel
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -46,14 +60,8 @@ import com.whinechat.model.VisibilityLevel
 fun MeScreen(
     profile: IdentityProfile?,
     tags: List<TagItem>,
-    freeTextQuery: String,
-    freeTextSuggestions: List<TagSuggestion>,
-    relatedSuggestions: List<TagSuggestion>,
-    swipeDeck: List<TagSuggestion>,
     passiveSignals: List<PassiveSignalItem>,
-    onFreeTextChange: (String) -> Unit,
     onAddTag: (String) -> Unit,
-    onRejectSuggestion: (String) -> Unit,
     onCycleTagVisibility: (TagItem) -> Unit,
     onRemoveTag: (String) -> Unit,
     onUpdateLiveStatus: (String, VisibilityLevel) -> Unit,
@@ -61,11 +69,14 @@ fun MeScreen(
     onToggleSignal: (String, Boolean) -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    myInviteLink: String = "",
 ) {
+    val context = LocalContext.current
     var statusDraft by remember(profile?.liveStatus?.text) { mutableStateOf(profile?.liveStatus?.text.orEmpty()) }
     var locationDraft by remember(profile?.location?.label) { mutableStateOf(profile?.location?.label.orEmpty()) }
     var customTag by remember { mutableStateOf("") }
     var showDataWeRead by remember { mutableStateOf(false) }
+    var showInviteQr by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -79,18 +90,11 @@ fun MeScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = profile?.handle ?: stringResource(R.string.nav_me),
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                Text(
-                    text = "Local identity stored encrypted on this device",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            Text(
+                text = stringResource(R.string.nav_me),
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
             IconButton(
                 onClick = onOpenSettings,
                 modifier = Modifier.heightIn(min = ConstellationSpacing.MinTouchTarget),
@@ -99,6 +103,140 @@ fun MeScreen(
             }
         }
 
+        // Profile identity & instant share card
+        ConstellationCard {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Md),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = (profile?.displayName?.firstOrNull()?.uppercaseChar() ?: 'W').toString(),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = profile?.handle ?: "Traveler",
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                    Text(
+                        text = "Encrypted local identity · no central account",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (myInviteLink.isNotBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("WhineChat invite", myInviteLink))
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(ConstellationIcons.Copy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Copy invite")
+                    }
+                    OutlinedButton(
+                        onClick = { showInviteQr = !showInviteQr },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(ConstellationIcons.QrCode, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (showInviteQr) "Hide QR" else "Show QR")
+                    }
+                }
+                if (showInviteQr) {
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        QrCodeImage(content = myInviteLink, contentDescription = "My WhineChat invite QR code")
+                    }
+                }
+            }
+        }
+
+        // Direct, uncluttered interests card (NO Write about yourself, NO Quick picks)
+        ConstellationCard {
+            SectionHeader(
+                title = "Your interests (${tags.size})",
+                subtitle = "Tap a pill to cycle who can see it.",
+            )
+            val addAction = {
+                if (customTag.isNotBlank()) {
+                    onAddTag(customTag)
+                    customTag = ""
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = customTag,
+                    onValueChange = { customTag = it },
+                    placeholder = { Text("Add an interest (any language)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { addAction() }),
+                    shape = ConstellationShapes.Field,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(
+                    onClick = addAction,
+                    enabled = customTag.isNotBlank(),
+                    modifier = Modifier.heightIn(min = ConstellationSpacing.MinTouchTarget),
+                ) {
+                    Text("Add")
+                }
+            }
+            if (tags.isEmpty()) {
+                StatePlaceholder(
+                    icon = ConstellationIcons.Discover,
+                    title = "No interests yet",
+                    body = "Type a topic above to add it to your profile.",
+                )
+            } else {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
+                    verticalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
+                ) {
+                    tags.forEach { tag ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TagPill(
+                                label = "${tag.displayName} · ${tag.visibility.label}",
+                                highlighted = tag.visibility == VisibilityLevel.PUBLIC,
+                                onClick = { onCycleTagVisibility(tag) },
+                            )
+                            IconButton(
+                                onClick = { onRemoveTag(tag.id) },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    ConstellationIcons.Close,
+                                    contentDescription = "Remove ${tag.displayName}",
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Combined status & coarse area card
         ConstellationCard {
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
@@ -133,11 +271,11 @@ fun MeScreen(
             ) {
                 Text("Save status")
             }
-        }
 
-        ConstellationCard {
             FlowRow(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = ConstellationSpacing.Sm),
                 horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
                 verticalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
             ) {
@@ -168,141 +306,6 @@ fun MeScreen(
                 modifier = Modifier.heightIn(min = ConstellationSpacing.MinTouchTarget),
             ) {
                 Text("Save area")
-            }
-        }
-
-        SectionHeader(title = "Your interests (${tags.size})", subtitle = "Tap visibility to change who can see each tag.")
-        if (tags.isEmpty()) {
-            StatePlaceholder(
-                icon = ConstellationIcons.Discover,
-                title = "No interests yet",
-                body = "Add a few words below to build your constellation offline.",
-            )
-        } else {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
-                verticalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
-            ) {
-                tags.forEach { tag ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TagPill(
-                            label = "${tag.displayName} · ${tag.visibility.label}",
-                            highlighted = tag.visibility == VisibilityLevel.PUBLIC,
-                            onClick = { onCycleTagVisibility(tag) },
-                        )
-                        IconButton(onClick = { onRemoveTag(tag.id) }) {
-                            Icon(ConstellationIcons.Close, contentDescription = "Remove ${tag.displayName}")
-                        }
-                    }
-                }
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedTextField(
-                value = customTag,
-                onValueChange = { customTag = it },
-                placeholder = { Text("Add any tag in any language") },
-                singleLine = true,
-                shape = ConstellationShapes.Field,
-                modifier = Modifier.weight(1f),
-            )
-            Button(
-                onClick = {
-                    if (customTag.isNotBlank()) {
-                        onAddTag(customTag)
-                        customTag = ""
-                    }
-                },
-                modifier = Modifier.heightIn(min = ConstellationSpacing.MinTouchTarget),
-            ) {
-                Text("Add")
-            }
-        }
-
-        ConstellationCard {
-            Text(stringResource(R.string.me_write_about), style = MaterialTheme.typography.titleMedium)
-            Text(
-                "Matched on this phone against a local dictionary. Nothing leaves your device.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            OutlinedTextField(
-                value = freeTextQuery,
-                onValueChange = onFreeTextChange,
-                placeholder = { Text(stringResource(R.string.me_write_about_hint)) },
-                shape = ConstellationShapes.Field,
-                modifier = Modifier.fillMaxWidth(),
-                minLines = 2,
-            )
-            if (freeTextSuggestions.isNotEmpty()) {
-                Text(stringResource(R.string.me_suggested_tags), style = MaterialTheme.typography.labelLarge)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
-                    verticalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
-                ) {
-                    freeTextSuggestions.forEach { s ->
-                        TagPill(
-                            label = s.displayName,
-                            highlighted = true,
-                            leadingIcon = ConstellationIcons.Add,
-                            onClick = { onAddTag(s.displayName) },
-                        )
-                    }
-                }
-            }
-        }
-
-        swipeDeck.firstOrNull()?.let { card ->
-            ConstellationCard {
-                Text(stringResource(R.string.me_quick_picks), style = MaterialTheme.typography.titleMedium)
-                Text("Do you like ${card.displayName}?", style = MaterialTheme.typography.headlineSmall)
-                Text(
-                    card.category.label,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
-                ) {
-                    OutlinedButton(
-                        onClick = { onRejectSuggestion(card.canonicalKey) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = ConstellationSpacing.MinTouchTarget),
-                    ) {
-                        Text("Not for me")
-                    }
-                    Button(
-                        onClick = { onAddTag(card.displayName) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = ConstellationSpacing.MinTouchTarget),
-                    ) {
-                        Text("Add")
-                    }
-                }
-            }
-        }
-
-        if (relatedSuggestions.isNotEmpty()) {
-            SectionHeader(title = stringResource(R.string.me_related_tags))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
-                verticalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
-            ) {
-                relatedSuggestions.forEach { s ->
-                    TagPill(
-                        label = s.displayName,
-                        leadingIcon = ConstellationIcons.Add,
-                        onClick = { onAddTag(s.displayName) },
-                    )
-                }
             }
         }
 

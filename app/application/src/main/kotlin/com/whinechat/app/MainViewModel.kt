@@ -1,5 +1,6 @@
 package com.whinechat.app
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.whinechat.data.BlocklistEntity
@@ -28,20 +29,25 @@ import com.whinechat.model.PassiveSignalItem
 import com.whinechat.model.PeerSummary
 import com.whinechat.model.TagCategory
 import com.whinechat.model.TagItem
-import com.whinechat.model.TagSuggestion
 import com.whinechat.model.VisibilityLevel
+import com.whinechat.network.BundledInstancesLoader
+import com.whinechat.network.InviteCodec
+import com.whinechat.network.NativeCryptoBridge
+import com.whinechat.network.ParsedInvite
 import com.whinechat.network.WhineChatEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.UUID
 
 class MainViewModel(
+    private val appContext: Context,
     private val identityRepo: LocalIdentityRepository,
     private val db: WhineChatDatabase,
     private val tagEngine: TagEngine,
@@ -125,29 +131,107 @@ class MainViewModel(
     val networkSnapshot: StateFlow<NetworkSnapshot> = engine.networkSnapshot
     val discoveredPeers: StateFlow<List<PeerSummary>> = engine.discoveredPeers
 
-    private val _freeTextQuery = MutableStateFlow("")
-    val freeTextQuery: StateFlow<String> = _freeTextQuery.asStateFlow()
+    private val _totpSecret = MutableStateFlow("")
+    val totpSecret: StateFlow<String> = _totpSecret.asStateFlow()
 
-    private val _rejectedTags = MutableStateFlow<Set<String>>(emptySet())
+    private val _myInviteLink = MutableStateFlow("")
+    val myInviteLink: StateFlow<String> = _myInviteLink.asStateFlow()
+
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
-    val freeTextSuggestions: StateFlow<List<TagSuggestion>> = combine(_freeTextQuery, tags) { text, existing ->
-        tagEngine.suggestFromFreeText(text, existing.map { it.canonicalKey }.toSet())
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
-    val relatedSuggestions: StateFlow<List<TagSuggestion>> = tags.map { current ->
-        tagEngine.relatedTags(current)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
-    val swipeDeck: StateFlow<List<TagSuggestion>> = combine(tags, _rejectedTags) { existing, rejected ->
-        tagEngine.swipeDeck(existing.map { it.canonicalKey }.toSet(), rejected)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
     init {
         viewModelScope.launch {
+            seedBundledInstancesIfEmpty()
             engine.start()
             refreshPassiveSignals()
+            _totpSecret.value = identityRepo.getOrCreateTotpSecret { NativeCryptoBridge.generateTotpSecretBase32() }
+
+            // Re-subscribe any saved groups on startup.
+            db.chatDao().observeThreads().first().forEach { t ->
+                InviteCodec.parseStoredGroupRef(t.peerOrGroupKeyHex)?.let { (gid, gkey) ->
+                    engine.subscribeGroupTopic(gid, gkey)
+                }
+            }
+
+            // Sync identity + public tags into live transports whenever updated.
+            launch {
+                combine(profile, tags, networkSnapshot.map { it.localListenAddress }) { p, tList, lanAddr ->
+                    Triple(p, tList, lanAddr)
+                }.collect { (p, tList, lanAddr) ->
+                    if (p != null) {
+                        val seed = identityRepo.getOrCreateSeedHex()
+                        val pubTags = tList.filter { it.visibility == VisibilityLevel.PUBLIC }.map { it.displayName }
+                        engine.configureIdentity(seed, p, pubTags)
+                        val host = lanAddr.substringBefore(':').takeIf { it.isNotBlank() && it != "0.0.0.0" }
+                        val port = lanAddr.substringAfter(':', "").toIntOrNull()
+                        _myInviteLink.value = InviteCodec.encodeContactCard(
+                            ed25519Hex = p.publicKeyHex,
+                            x25519Hex = p.x25519PublicKeyHex,
+                            displayName = p.displayName,
+                            lanHost = host,
+                            lanPort = port,
+                        )
+                    }
+                }
+            }
+
+            // Persist incoming decrypted messages from LAN / Nostr relays.
+            launch {
+                engine.incomingMessages.collect { inc ->
+                    val existing = db.chatDao().observeThreads().first().firstOrNull { it.id == inc.threadId }
+                    val storedRef = if (inc.isGroup && !inc.groupKeyHex.isNullOrBlank()) {
+                        InviteCodec.encodeStoredGroupRef(inc.threadId.removePrefix("grp-"), inc.groupKeyHex)
+                    } else {
+                        existing?.peerOrGroupKeyHex ?: inc.senderKeyHex
+                    }
+                    db.chatDao().upsertThread(
+                        ThreadEntity(
+                            id = inc.threadId,
+                            peerOrGroupKeyHex = storedRef,
+                            title = existing?.title ?: inc.threadTitle,
+                            isGroup = inc.isGroup,
+                            isPendingRequest = false,
+                            requestReason = existing?.requestReason.orEmpty(),
+                            memberCount = existing?.memberCount ?: 2,
+                            lastMessagePreview = inc.body,
+                            lastMessageState = DeliveryState.DELIVERED.name,
+                            lastActivityEpochSec = inc.createdAtEpochSec,
+                            unreadCount = (existing?.unreadCount ?: 0) + 1,
+                            personalMailboxNodeId = existing?.personalMailboxNodeId,
+                        ),
+                    )
+                    db.chatDao().upsertMessage(
+                        MessageEntity(
+                            id = inc.messageId,
+                            threadId = inc.threadId,
+                            senderKeyHex = inc.senderKeyHex,
+                            senderName = inc.senderName,
+                            body = inc.body,
+                            sequenceNumber = inc.sequenceNumber,
+                            isOutgoing = false,
+                            deliveryState = DeliveryState.DELIVERED.name,
+                            transportLabel = inc.transportLabel,
+                            mailboxCopies = 0,
+                            createdAtEpochSec = inc.createdAtEpochSec,
+                        ),
+                    )
+                }
+            }
+
+            // Persist live delivery state transitions (relay OK / direct TCP ACK).
+            launch {
+                engine.deliveryUpdates.collect { upd ->
+                    db.chatDao().updateMessageDelivery(upd.messageId, upd.state.name, upd.mailboxCopies, upd.transportLabel)
+                }
+            }
+
+            // Keep live engine instance pool aligned with DB changes.
+            launch {
+                instances.collect { list ->
+                    if (list.isNotEmpty()) engine.syncInstances(list)
+                }
+            }
         }
     }
 
@@ -173,7 +257,20 @@ class MainViewModel(
 
     fun completeOnboarding(name: String, password: String, initialTags: List<String>) {
         viewModelScope.launch {
-            val profile = identityRepo.registerIdentity(name, password)
+            val nativeId = NativeCryptoBridge.deriveIdentityFromSeed("")
+            val phrase = NativeCryptoBridge.generateRecoveryPhrase().ifBlank { null }
+            val totp = NativeCryptoBridge.generateTotpSecretBase32()
+            val profile = identityRepo.registerIdentity(
+                displayName = name,
+                password = password,
+                seedHexOverride = nativeId?.seedHex,
+                ed25519HexOverride = nativeId?.ed25519PubHex,
+                x25519HexOverride = nativeId?.x25519PubHex,
+                fingerprintOverride = nativeId?.shortFingerprint,
+                recoveryPhraseOverride = phrase,
+                totpSecretOverride = totp,
+            )
+            _totpSecret.value = totp
             db.deviceDao().upsert(
                 LinkedDeviceEntity(
                     deviceId = profile.shortFingerprint,
@@ -187,27 +284,20 @@ class MainViewModel(
                 ),
             )
             initialTags.forEach { addTagInternal(it, "onboarding") }
+            engine.refreshPermissionsAndTransports()
         }
     }
 
     fun activateDedicatedNodeMode() {
         viewModelScope.launch {
             identityRepo.enableDedicatedNodeMode()
-            engine.refreshReachability()
+            engine.refreshPermissionsAndTransports()
             engine.requestFullNodeUpgrade()
         }
     }
 
-    fun updateFreeText(text: String) {
-        _freeTextQuery.value = text
-    }
-
     fun addTag(raw: String, source: String = "manual") {
         viewModelScope.launch { addTagInternal(raw, source) }
-    }
-
-    fun rejectSuggestion(canonicalKey: String) {
-        _rejectedTags.value = _rejectedTags.value + canonicalKey
     }
 
     fun cycleTagVisibility(tag: TagItem) {
@@ -232,6 +322,7 @@ class MainViewModel(
                     ),
                 )
             }
+            _statusBanner.value = "Status saved."
         }
     }
 
@@ -242,6 +333,7 @@ class MainViewModel(
             identityRepo.updateProfile {
                 it.copy(location = CoarseLocation(label = clean, geohashCell = coarseCell, visibility = visibility, isManual = true))
             }
+            _statusBanner.value = "Area saved."
         }
     }
 
@@ -252,7 +344,7 @@ class MainViewModel(
     fun importTagsFromText(raw: String) {
         viewModelScope.launch {
             signalReader.parseDataExportTags(raw).forEach { addTagInternal(it, "import") }
-            _statusBanner.value = "Imported suggested tags locally."
+            _statusBanner.value = "Imported interests locally."
         }
     }
 
@@ -262,6 +354,10 @@ class MainViewModel(
 
     fun refreshReachability() {
         viewModelScope.launch { engine.refreshReachability() }
+    }
+
+    fun refreshPermissions() {
+        viewModelScope.launch { engine.refreshPermissionsAndTransports() }
     }
 
     fun upgradeToFullNode() {
@@ -303,9 +399,9 @@ class MainViewModel(
         viewModelScope.launch { engine.setDailyDataCapMb(mb) }
     }
 
-    fun createChatRequest(peer: PeerSummary) {
+    fun createChatRequest(peer: PeerSummary): String {
+        val threadId = "dm-${peer.publicKeyHex.take(16)}"
         viewModelScope.launch {
-            val threadId = "dm-${peer.publicKeyHex.take(16)}"
             db.chatDao().upsertThread(
                 ThreadEntity(
                     id = threadId,
@@ -315,31 +411,106 @@ class MainViewModel(
                     isPendingRequest = false,
                     requestReason = peer.matchExplanation.summary(),
                     memberCount = 2,
-                    lastMessagePreview = "Request queued locally",
+                    lastMessagePreview = "Conversation ready",
                     lastMessageState = DeliveryState.QUEUED.name,
                     lastActivityEpochSec = System.currentTimeMillis() / 1000L,
                     unreadCount = 0,
                     personalMailboxNodeId = null,
                 ),
             )
-            _statusBanner.value = "Started conversation with ${peer.displayName}."
+        }
+        return threadId
+    }
+
+    fun startChatFromInput(raw: String, onCreated: (String) -> Unit) {
+        val parsed = InviteCodec.parse(raw)
+        viewModelScope.launch {
+            when (parsed) {
+                is ParsedInvite.ContactCard -> {
+                    val threadId = "dm-${parsed.ed25519Hex.take(16)}"
+                    engine.registerPeerContact(
+                        peerKeyHex = parsed.ed25519Hex,
+                        x25519PubHex = parsed.x25519Hex,
+                        displayName = parsed.displayName,
+                        lanHost = parsed.lanHost,
+                        lanPort = parsed.lanPort,
+                    )
+                    db.chatDao().upsertThread(
+                        ThreadEntity(
+                            id = threadId,
+                            peerOrGroupKeyHex = parsed.ed25519Hex,
+                            title = "${parsed.displayName}#${parsed.ed25519Hex.take(4).uppercase()}",
+                            isGroup = false,
+                            isPendingRequest = false,
+                            requestReason = "Added via invite card",
+                            memberCount = 2,
+                            lastMessagePreview = "Invite added · ready to message",
+                            lastMessageState = DeliveryState.QUEUED.name,
+                            lastActivityEpochSec = System.currentTimeMillis() / 1000L,
+                            unreadCount = 0,
+                            personalMailboxNodeId = null,
+                        ),
+                    )
+                    _statusBanner.value = "Added ${parsed.displayName}."
+                    onCreated(threadId)
+                }
+
+                is ParsedInvite.LanPeer -> {
+                    val me = profile.value
+                    val syntheticKey = "${parsed.host}:${parsed.port}".padEnd(16, '0')
+                    val threadId = "lan-${parsed.host.replace('.', '_')}-${parsed.port}"
+                    if (me != null) {
+                        engine.registerPeerContact(
+                            peerKeyHex = syntheticKey,
+                            x25519PubHex = syntheticKey,
+                            displayName = parsed.host,
+                            lanHost = parsed.host,
+                            lanPort = parsed.port,
+                        )
+                    }
+                    _statusBanner.value = "Sent handshake to ${parsed.host}:${parsed.port}. Peer will appear once it answers."
+                    db.chatDao().upsertThread(
+                        ThreadEntity(
+                            id = threadId,
+                            peerOrGroupKeyHex = syntheticKey,
+                            title = "${parsed.host}:${parsed.port}",
+                            isGroup = false,
+                            isPendingRequest = false,
+                            requestReason = "Direct LAN address",
+                            memberCount = 2,
+                            lastMessagePreview = "Waiting for peer handshake…",
+                            lastMessageState = DeliveryState.QUEUED.name,
+                            lastActivityEpochSec = System.currentTimeMillis() / 1000L,
+                            unreadCount = 0,
+                            personalMailboxNodeId = null,
+                        ),
+                    )
+                    onCreated(threadId)
+                }
+
+                is ParsedInvite.GroupInvite -> joinGroupFromInput(raw, onCreated)
+                else -> _statusBanner.value = "Paste a whinechat://card/ link, scan a QR code, or enter IP:port."
+            }
         }
     }
 
-    fun createGroup(title: String, members: List<PeerSummary>) {
+    fun createGroup(title: String, members: List<PeerSummary>, onCreated: (String) -> Unit = {}) {
         viewModelScope.launch {
             val clean = title.trim().ifBlank { "Interest group" }
-            val id = "grp-${UUID.randomUUID().toString().take(8)}"
+            val gid = UUID.randomUUID().toString().take(8)
+            val gKey = InviteCodec.randomGroupKeyHex()
+            val threadId = "grp-$gid"
+            engine.subscribeGroupTopic(gid, gKey)
             db.chatDao().upsertThread(
                 ThreadEntity(
-                    id = id,
-                    peerOrGroupKeyHex = id,
+                    id = threadId,
+                    peerOrGroupKeyHex = InviteCodec.encodeStoredGroupRef(gid, gKey),
                     title = clean,
                     isGroup = true,
                     isPendingRequest = false,
                     requestReason = "",
                     memberCount = members.size + 1,
-                    lastMessagePreview = "Group created locally",
+                    lastMessagePreview = "Group created · share invite link or QR",
                     lastMessageState = DeliveryState.QUEUED.name,
                     lastActivityEpochSec = System.currentTimeMillis() / 1000L,
                     unreadCount = 0,
@@ -347,7 +518,44 @@ class MainViewModel(
                 ),
             )
             _statusBanner.value = "Created group \"$clean\"."
+            onCreated(threadId)
         }
+    }
+
+    fun joinGroupFromInput(raw: String, onJoined: (String) -> Unit = {}) {
+        val parsed = InviteCodec.parse(raw)
+        if (parsed !is ParsedInvite.GroupInvite) {
+            _statusBanner.value = "Paste a valid whinechat://group/ invite link or scan a group QR code."
+            return
+        }
+        viewModelScope.launch {
+            val threadId = "grp-${parsed.groupId}"
+            engine.subscribeGroupTopic(parsed.groupId, parsed.groupKeyHex)
+            db.chatDao().upsertThread(
+                ThreadEntity(
+                    id = threadId,
+                    peerOrGroupKeyHex = InviteCodec.encodeStoredGroupRef(parsed.groupId, parsed.groupKeyHex),
+                    title = parsed.title,
+                    isGroup = true,
+                    isPendingRequest = false,
+                    requestReason = "Joined via invite",
+                    memberCount = 2,
+                    lastMessagePreview = "Joined group",
+                    lastMessageState = DeliveryState.QUEUED.name,
+                    lastActivityEpochSec = System.currentTimeMillis() / 1000L,
+                    unreadCount = 0,
+                    personalMailboxNodeId = null,
+                ),
+            )
+            _statusBanner.value = "Joined group \"${parsed.title}\"."
+            onJoined(threadId)
+        }
+    }
+
+    fun buildInviteForThread(thread: ChatThread): String? {
+        if (!thread.isGroup) return null
+        val (gid, gkey) = InviteCodec.parseStoredGroupRef(thread.peerOrGroupKeyHex) ?: return null
+        return InviteCodec.encodeGroupInvite(gid, gkey, thread.title)
     }
 
     fun acceptRequest(threadId: String) {
@@ -362,9 +570,20 @@ class MainViewModel(
         val clean = body.trim()
         if (clean.isEmpty()) return
         val me = profile.value ?: return
+        val currentThread = threads.value.firstOrNull { it.id == threadId } ?: return
         viewModelScope.launch {
             val seq = System.currentTimeMillis()
-            val msg = engine.enqueueMessage(threadId, me.publicKeyHex, me.displayName, clean, seq)
+            val groupRef = InviteCodec.parseStoredGroupRef(currentThread.peerOrGroupKeyHex)
+            val msg = engine.sendEncryptedMessage(
+                threadId = threadId,
+                targetKeyOrGroupId = groupRef?.first ?: currentThread.peerOrGroupKeyHex,
+                isGroup = currentThread.isGroup,
+                groupKeyHex = groupRef?.second,
+                senderKeyHex = me.publicKeyHex,
+                senderName = me.displayName,
+                body = clean,
+                sequenceNumber = seq,
+            )
             db.chatDao().upsertMessage(
                 MessageEntity(
                     id = msg.id,
@@ -380,25 +599,22 @@ class MainViewModel(
                     createdAtEpochSec = msg.createdAtEpochSec,
                 ),
             )
-            val currentThread = threads.value.firstOrNull { it.id == threadId }
-            if (currentThread != null) {
-                db.chatDao().upsertThread(
-                    ThreadEntity(
-                        id = currentThread.id,
-                        peerOrGroupKeyHex = currentThread.peerOrGroupKeyHex,
-                        title = currentThread.title,
-                        isGroup = currentThread.isGroup,
-                        isPendingRequest = false,
-                        requestReason = currentThread.requestReason,
-                        memberCount = currentThread.memberCount,
-                        lastMessagePreview = clean,
-                        lastMessageState = msg.deliveryState.name,
-                        lastActivityEpochSec = msg.createdAtEpochSec,
-                        unreadCount = 0,
-                        personalMailboxNodeId = currentThread.personalMailboxNodeId,
-                    ),
-                )
-            }
+            db.chatDao().upsertThread(
+                ThreadEntity(
+                    id = currentThread.id,
+                    peerOrGroupKeyHex = currentThread.peerOrGroupKeyHex,
+                    title = currentThread.title,
+                    isGroup = currentThread.isGroup,
+                    isPendingRequest = false,
+                    requestReason = currentThread.requestReason,
+                    memberCount = currentThread.memberCount,
+                    lastMessagePreview = clean,
+                    lastMessageState = msg.deliveryState.name,
+                    lastActivityEpochSec = msg.createdAtEpochSec,
+                    unreadCount = 0,
+                    personalMailboxNodeId = currentThread.personalMailboxNodeId,
+                ),
+            )
         }
     }
 
@@ -450,7 +666,7 @@ class MainViewModel(
             db.instanceDao().upsert(
                 InstanceEntity(
                     id = UUID.randomUUID().toString(),
-                    kind = kind,
+                    kind = kind.trim().ifBlank { "nostr" },
                     address = clean,
                     operator = "User added",
                     enabled = true,
@@ -459,7 +675,6 @@ class MainViewModel(
                     userAdded = true,
                 ),
             )
-            engine.syncInstances(instances.value)
         }
     }
 
@@ -477,14 +692,12 @@ class MainViewModel(
 
     fun enableTotp(secretBase32: String, code: String) {
         viewModelScope.launch {
-            val clean = code.trim()
-            if (clean.length == 6 && clean.all { it.isDigit() }) {
+            if (NativeCryptoBridge.verifyTotp(secretBase32, code)) {
                 identityRepo.updateProfile { it.copy(totpEnabled = true) }
-                _statusBanner.value = "Two-step lock enabled for app unlock and device linking."
+                _statusBanner.value = "Two-step lock enabled."
             } else {
-                _statusBanner.value = "Enter a 6-digit code from your authenticator app."
+                _statusBanner.value = "Code didn't match. Check your authenticator app and try again."
             }
-            check(secretBase32.isNotBlank())
         }
     }
 
@@ -508,8 +721,32 @@ class MainViewModel(
         }
     }
 
+    fun startLocalApkServer(): String? = engine.startLocalApkServer()
+    fun stopLocalApkServer() = engine.stopLocalApkServer()
+
     fun clearBanner() {
         _statusBanner.value = null
+    }
+
+    private suspend fun seedBundledInstancesIfEmpty() {
+        val current = db.instanceDao().observeAll().first()
+        if (current.isEmpty()) {
+            val bundled = BundledInstancesLoader.loadFromAssets(appContext)
+            bundled.forEach { item ->
+                db.instanceDao().upsert(
+                    InstanceEntity(
+                        id = item.id,
+                        kind = item.kind,
+                        address = item.address,
+                        operator = item.operator,
+                        enabled = item.enabled,
+                        healthScore = item.healthScore,
+                        latencyMs = item.latencyMs,
+                        userAdded = false,
+                    ),
+                )
+            }
+        }
     }
 
     private suspend fun addTagInternal(raw: String, source: String) {

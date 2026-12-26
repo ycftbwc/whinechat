@@ -39,11 +39,6 @@
     <string name="chats_send">Send</string>
     <string name="chats_composer_hint">Write a message</string>
 
-    <string name="me_write_about">Write about yourself</string>
-    <string name="me_write_about_hint">Coffee, cycling at night, sci-fi books…</string>
-    <string name="me_suggested_tags">Suggested from your text</string>
-    <string name="me_quick_picks">Quick picks</string>
-    <string name="me_related_tags">Related to what you like</string>
     <string name="me_data_we_read">Data we read</string>
     <string name="me_settings">Settings</string>
     <string name="me_live_status">Live status</string>
