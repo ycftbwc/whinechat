@@ -9,6 +9,8 @@ set -eu
 BINARY=""
 CONFIG="node/config.example.toml"
 SUMS=""
+SIG=""
+PUBKEY=""
 UNIT="node/systemd/whinechat-node.service"
 
 while [ "$#" -gt 0 ]; do
@@ -16,6 +18,8 @@ while [ "$#" -gt 0 ]; do
     --binary) BINARY="$2"; shift 2 ;;
     --config) CONFIG="$2"; shift 2 ;;
     --sha256sums) SUMS="$2"; shift 2 ;;
+    --sig) SIG="$2"; shift 2 ;;
+    --pubkey) PUBKEY="$2"; shift 2 ;;
     --unit) UNIT="$2"; shift 2 ;;
     *) echo "Unknown flag: $1" >&2; exit 1 ;;
   esac
@@ -28,6 +32,10 @@ fi
 
 if [ -n "$SUMS" ] && [ -f "$SUMS" ]; then
   sha256sum -c "$SUMS" --ignore-missing
+fi
+
+if [ -n "$SIG" ] && [ -n "$PUBKEY" ] && [ -f "$SIG" ] && [ -f "$PUBKEY" ]; then
+  openssl pkeyutl -verify -pubin -inkey "$PUBKEY" -rawin -in "${SUMS:-$BINARY}" -sigfile "$SIG"
 fi
 
 if ! id -u whinechat >/dev/null 2>&1; then

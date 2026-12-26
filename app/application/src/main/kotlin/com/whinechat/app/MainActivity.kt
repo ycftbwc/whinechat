@@ -35,6 +35,7 @@ import androidx.compose.ui.res.stringResource
 import com.whinechat.designsystem.ConstellationIcons
 import com.whinechat.designsystem.ConstellationTheme
 import com.whinechat.model.DiscoveryMode
+import com.whinechat.network.MediaNowPlayingBus
 import org.koin.androidx.compose.koinViewModel
 
 enum class MainTab { DISCOVER, CHATS, ME, NETWORK }
@@ -101,6 +102,9 @@ fun WhineChatRoot(
     val totpSecret by viewModel.totpSecret.collectAsState()
     val myInviteLink by viewModel.myInviteLink.collectAsState()
     val deviceLinkQr by viewModel.deviceLinkQr.collectAsState()
+    val relatedTags by viewModel.relatedTags.collectAsState()
+    val nowPlayingTrack by viewModel.nowPlayingTrack.collectAsState()
+    val nodeHealth by viewModel.nodeHealth.collectAsState()
 
     var currentTab by remember { mutableStateOf(MainTab.DISCOVER) }
     val tabBackStack = remember { mutableStateListOf<MainTab>() }
@@ -108,6 +112,7 @@ fun WhineChatRoot(
     var openThreadId by remember { mutableStateOf<String?>(null) }
     var discoveryMode by remember { mutableStateOf(DiscoveryMode.SHARED_INTERESTS) }
     var sessionUnlocked by remember { mutableStateOf(false) }
+    var nowPlayingEnabled by remember { mutableStateOf(MediaNowPlayingBus.enabledByUser) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(deepLinkUrl) {
@@ -250,6 +255,9 @@ fun WhineChatRoot(
                     onImportBackup = viewModel::importBackup,
                     onStartApkServer = viewModel::startLocalApkServer,
                     onStopApkServer = viewModel::stopLocalApkServer,
+                    nodeHealth = nodeHealth,
+                    onRefreshNodeHealth = viewModel::refreshPairedNodeHealth,
+                    onSyncDevices = viewModel::syncLinkedDevicesNow,
                     modifier = mod,
                 )
 
@@ -261,6 +269,7 @@ fun WhineChatRoot(
                             thread = thread,
                             messages = messages,
                             inviteLinkForThread = viewModel.buildInviteForThread(thread),
+                            onRotateGroupKey = { viewModel.rotateGroupKey(thread) },
                             onSend = { body -> viewModel.sendMessage(thread.id, body) },
                             onBack = { openThreadId = null },
                             modifier = mod,
@@ -327,6 +336,13 @@ fun WhineChatRoot(
                     profile = profile,
                     tags = tags,
                     myInviteLink = myInviteLink,
+                    relatedTags = relatedTags,
+                    nowPlayingEnabled = nowPlayingEnabled,
+                    onToggleNowPlaying = { enabled ->
+                        nowPlayingEnabled = enabled
+                        viewModel.setNowPlayingEnabled(enabled)
+                    },
+                    nowPlayingTrack = nowPlayingTrack,
                     passiveSignals = signals,
                     onAddTag = viewModel::addTag,
                     onCycleTagVisibility = viewModel::cycleTagVisibility,

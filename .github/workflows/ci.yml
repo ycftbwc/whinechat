@@ -115,7 +115,7 @@ jobs:
                           raise
                       time.sleep(0.2)
           p = rpc({"op": "ping"})
-          assert p["ok"] and p["version"] == "0.3.0", p
+          assert p["ok"] and p["version"] == "0.4.0", p
           pv = rpc({"op": "pair_verify", "code": code, "client_peer_id": "ci-peer-1"})
           assert pv["ok"] and pv["paired"], pv
           put = rpc({"op": "mailbox_put", "topic": "topic-ci", "payload": "encrypted-blob-123", "ttl_sec": 3600})
@@ -124,6 +124,8 @@ jobs:
           assert fetch["ok"] and len(fetch["blobs"]) == 1 and fetch["blobs"][0]["payload"] == "encrypted-blob-123", fetch
           rel = rpc({"op": "relay", "target": "peer-b", "payload": "relay-blob-xyz"})
           assert rel["ok"], rel
+          db = rpc({"op": "check_dialback", "host": "127.0.0.1", "port": port})
+          assert db["ok"] and db["reachable"], db
           print("DAEMON RPC OK", p["node"])
           PY
             "$@" --data-dir "$DIR" --config "$DIR/config.toml" status | tee "$DIR/status.txt"
@@ -186,3 +188,56 @@ jobs:
         with:
           name: android-apks-arm64
           path: app/application/build/outputs/apk/**/*.apk
+
+  android-emulator-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - name: Fetch OFL fonts
+        run: bash scripts/fetch_fonts.sh
+      - name: Build Android x86_64 Rust library and generate UniFFI Kotlin bindings
+        run: |
+          cargo install cargo-ndk --version 4.1.2 --locked || cargo install cargo-ndk --version 4.1.2
+          cargo ndk -t x86_64 -o app/network/src/main/jniLibs build --release -p whinechat-ffi
+          cargo run -p uniffi-bindgen -- generate --library app/network/src/main/jniLibs/x86_64/libwhinechat_ffi.so --language kotlin --out-dir app/network/src/main/kotlin
+      - name: Build x86_64 Debug APK
+        working-directory: app
+        run: gradle :application:assembleDebug -PabiMode=x86_64 --parallel --build-cache --stacktrace
+      - name: Enable KVM group permissions
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run app on Android 14 emulator and verify zero crashes
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          emulator-options: -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim
+          script: |
+            set -euo pipefail
+            adb logcat -c
+            adb install -r app/application/build/outputs/apk/debug/application-debug.apk
+            adb shell am start -W -n com.whinechat.app/.MainActivity
+            sleep 10
+            CRASHES=$(adb logcat -d -b crash || true)
+            if echo "$CRASHES" | grep -qE "FATAL EXCEPTION|com\.whinechat\.app"; then
+              echo "=== CRASH DETECTED ==="
+              echo "$CRASHES"
+              exit 1
+            fi
+            echo "=== EMULATOR SMOKE: NO CRASHES AFTER 10s ==="
+            adb shell dumpsys meminfo com.whinechat.app | head -n 40 || true

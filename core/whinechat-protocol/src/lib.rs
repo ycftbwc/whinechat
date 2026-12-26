@@ -27,6 +27,8 @@ pub enum ProtocolError {
     UnauthorizedSigner,
     #[error("expired record")]
     Expired,
+    #[error("negentropy error: {0}")]
+    Negentropy(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -485,6 +487,65 @@ pub fn encode_geohash_coarse(lat: f64, lon: f64) -> String {
     geohash::encode(coord, 4).unwrap_or_default()
 }
 
+fn build_negentropy_storage(
+    records: &[(u64, [u8; 32])],
+) -> Result<negentropy::NegentropyStorageVector, ProtocolError> {
+    let mut storage = negentropy::NegentropyStorageVector::new();
+    for (ts, id) in records {
+        let neg_id = negentropy::Id::from_slice(id)
+            .map_err(|e| ProtocolError::Negentropy(format!("{e:?}")))?;
+        storage
+            .insert(*ts, neg_id)
+            .map_err(|e| ProtocolError::Negentropy(format!("{e:?}")))?;
+    }
+    storage
+        .seal()
+        .map_err(|e| ProtocolError::Negentropy(format!("{e:?}")))?;
+    Ok(storage)
+}
+
+/// Initiates a Negentropy (`0.5.3`) prefix-range set reconciliation exchange.
+pub fn negentropy_initiate(records: &[(u64, [u8; 32])]) -> Result<Vec<u8>, ProtocolError> {
+    let storage = build_negentropy_storage(records)?;
+    let mut session = negentropy::Negentropy::borrowed(&storage, 0)
+        .map_err(|e| ProtocolError::Negentropy(format!("{e:?}")))?;
+    session
+        .initiate()
+        .map_err(|e| ProtocolError::Negentropy(format!("{e:?}")))
+}
+
+/// Responds to an initiator's Negentropy reconciliation query (server/peer side).
+pub fn negentropy_respond(records: &[(u64, [u8; 32])], query: &[u8]) -> Result<Vec<u8>, ProtocolError> {
+    let storage = build_negentropy_storage(records)?;
+    let mut session = negentropy::Negentropy::borrowed(&storage, 0)
+        .map_err(|e| ProtocolError::Negentropy(format!("{e:?}")))?;
+    session
+        .reconcile(query)
+        .map_err(|e| ProtocolError::Negentropy(format!("{e:?}")))
+}
+
+/// Finishes an initiator round, returning `(have_ids, need_ids)` identifying the
+/// exact symmetric delta between both peers without transferring full sets.
+pub fn negentropy_finish_initiator(
+    records: &[(u64, [u8; 32])],
+    reply: &[u8],
+) -> Result<(Vec<[u8; 32]>, Vec<[u8; 32]>), ProtocolError> {
+    let storage = build_negentropy_storage(records)?;
+    let mut session = negentropy::Negentropy::borrowed(&storage, 0)
+        .map_err(|e| ProtocolError::Negentropy(format!("{e:?}")))?;
+    let _ = session
+        .initiate()
+        .map_err(|e| ProtocolError::Negentropy(format!("{e:?}")))?;
+    let mut have = Vec::new();
+    let mut need = Vec::new();
+    let _ = session
+        .reconcile_with_ids(reply, &mut have, &mut need)
+        .map_err(|e| ProtocolError::Negentropy(format!("{e:?}")))?;
+    let have_arr = have.into_iter().map(|id| *id.as_bytes()).collect();
+    let need_arr = need.into_iter().map(|id| *id.as_bytes()).collect();
+    Ok((have_arr, need_arr))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -549,5 +610,19 @@ mod tests {
         let z = compress_public_record(&raw).unwrap();
         assert!(z.len() < raw.len());
         assert_eq!(decompress_public_record(&z).unwrap(), raw);
+    }
+
+    #[test]
+    fn negentropy_finds_exact_symmetric_diff() {
+        let shared = [0x11u8; 32];
+        let only_a = [0x22u8; 32];
+        let only_b = [0x33u8; 32];
+        let set_a = vec![(100, shared), (200, only_a)];
+        let set_b = vec![(100, shared), (300, only_b)];
+        let init = negentropy_initiate(&set_a).unwrap();
+        let reply = negentropy_respond(&set_b, &init).unwrap();
+        let (have, need) = negentropy_finish_initiator(&set_a, &reply).unwrap();
+        assert_eq!(have, vec![only_a]);
+        assert_eq!(need, vec![only_b]);
     }
 }

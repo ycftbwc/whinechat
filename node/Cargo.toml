@@ -28,3 +28,4 @@ rusqlite.workspace = true
 libp2p.workspace = true
 futures.workspace = true
 if-addrs.workspace = true
+reqwest.workspace = true

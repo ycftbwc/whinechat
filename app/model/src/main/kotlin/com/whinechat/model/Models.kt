@@ -280,6 +280,8 @@ data class LinkedDevice(
     val isOnline: Boolean = false,
     val isRevoked: Boolean = false,
     val lastSeenEpochSec: Long = 0L,
+    val healthRttMs: Int = 0,
+    val blobsHeld: Int = 0,
 )
 
 @Serializable

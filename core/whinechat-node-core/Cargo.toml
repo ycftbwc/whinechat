@@ -7,7 +7,6 @@ license.workspace = true
 [dependencies]
 whinechat-crypto.workspace = true
 whinechat-protocol.workspace = true
-whinechat-mesh.workspace = true
 whinechat-transport.workspace = true
 igd-next.workspace = true
 serde.workspace = true

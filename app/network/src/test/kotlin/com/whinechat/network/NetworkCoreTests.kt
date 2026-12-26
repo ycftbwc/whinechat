@@ -151,4 +151,54 @@ class NetworkCoreTests {
         assertNotNull(restored)
         assertEquals(String(data), String(restored!!))
     }
+
+    @Test
+    fun mqttEndpointParserDetectsTlsAndPort8883() {
+        val tls = MqttCarrierTransport.parseEndpoint("tls://test.mosquitto.org:8883")
+        assertNotNull(tls)
+        assertEquals("test.mosquitto.org", tls!!.host)
+        assertEquals(8883, tls.port)
+        assertTrue(tls.useTls)
+
+        val implicit = MqttCarrierTransport.parseEndpoint("broker.emqx.io:8883")
+        assertNotNull(implicit)
+        assertTrue(implicit!!.useTls)
+
+        val plain = MqttCarrierTransport.parseEndpoint("tcp://127.0.0.1:1883")
+        assertNotNull(plain)
+        assertTrue(!plain!!.useTls)
+    }
+
+    @Test
+    fun dhtTrackerLoraYggdrasilAndCooccurrenceHelpersWork() {
+        val gp = Bep5DhtClient.encodeGetPeers(ByteArray(20) { 0x42 })
+        assertTrue(String(gp, Charsets.ISO_8859_1).contains("get_peers"))
+
+        val conn = BtTrackerRendezvous.encodeUdpConnectRequest(777)
+        assertEquals(16, conn.size)
+        val resp = ByteArray(16)
+        resp[4] = 0; resp[5] = 0; resp[6] = 0x03; resp[7] = 0x09 // tx=777
+        resp[15] = 42
+        assertEquals(42L, BtTrackerRendezvous.parseUdpConnectResponse(resp, 777))
+
+        val wrapped = LoraMeshtasticAdapter.wrapFrame(0x11, 3, "hi-lora".toByteArray())
+        val unwrapped = LoraMeshtasticAdapter.unwrapFrame(wrapped)
+        assertNotNull(unwrapped)
+        assertEquals(0x11.toByte(), unwrapped!!.first)
+        assertEquals("hi-lora", String(unwrapped.third))
+
+        val yggAddr = ByteArray(16).also { it[0] = 0x02 }
+        val nonYgg = ByteArray(16).also { it[0] = 0x20 }
+        assertTrue(YggdrasilPeerAdapter.isYggdrasilIpv6(yggAddr))
+        assertTrue(!YggdrasilPeerAdapter.isYggdrasilIpv6(nonYgg))
+
+        val related = CooccurrenceTracker.suggestRelated(
+            myTags = listOf("Cycling", "Coffee"),
+            peers = listOf(
+                com.whinechat.model.PeerSummary("p1", "A", "AAAA", listOf("Cycling", "Jazz", "Baking")),
+                com.whinechat.model.PeerSummary("p2", "B", "BBBB", listOf("Coffee", "Jazz")),
+            ),
+        )
+        assertEquals("Jazz", related.first())
+    }
 }

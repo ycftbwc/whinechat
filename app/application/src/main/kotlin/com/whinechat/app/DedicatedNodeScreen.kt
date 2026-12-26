@@ -116,8 +116,16 @@ fun DedicatedNodeScreen(
             ConstellationCard {
                 SectionHeader(title = "Live status")
                 Text(snapshot.plainStatusSentence, style = MaterialTheme.typography.bodyLarge)
+                val plainReach = when (snapshot.reachability) {
+                    com.whinechat.model.ReachabilityClass.PUBLIC_IPV4,
+                    com.whinechat.model.ReachabilityClass.PUBLIC_IPV6,
+                    com.whinechat.model.ReachabilityClass.UPNP_MAPPED,
+                    -> "Accepts incoming links directly"
+                    com.whinechat.model.ReachabilityClass.MANUAL_PORT_FORWARD -> "Needs router port forwarding"
+                    else -> "Behind carrier or strict firewall"
+                }
                 Text(
-                    text = "Reachability: ${snapshot.reachability.name} · Listen: ${snapshot.localListenAddress.ifBlank { "Starting…" }}",
+                    text = "$plainReach · Listen: ${snapshot.localListenAddress.ifBlank { "Starting…" }}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

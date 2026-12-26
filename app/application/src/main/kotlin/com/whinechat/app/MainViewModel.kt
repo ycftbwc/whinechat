@@ -33,7 +33,9 @@ import com.whinechat.model.TagCategory
 import com.whinechat.model.TagItem
 import com.whinechat.model.VisibilityLevel
 import com.whinechat.network.BundledInstancesLoader
+import com.whinechat.network.CooccurrenceTracker
 import com.whinechat.network.InviteCodec
+import com.whinechat.network.MediaNowPlayingBus
 import com.whinechat.network.NativeCryptoBridge
 import com.whinechat.network.ParsedInvite
 import com.whinechat.network.RustBackedEngine
@@ -161,9 +163,19 @@ class MainViewModel(
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
+    val relatedTags: StateFlow<List<String>> = combine(tags, discoveredPeers) { myTags, peers ->
+        CooccurrenceTracker.suggestRelated(myTags.map { it.displayName }, peers)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val nowPlayingTrack: StateFlow<String> = MediaNowPlayingBus.currentTrack
+
+    private val _nodeHealth = MutableStateFlow<Map<String, Triple<Boolean, Int, Int>>>(emptyMap())
+    val nodeHealth: StateFlow<Map<String, Triple<Boolean, Int, Int>>> = _nodeHealth.asStateFlow()
+
     init {
         identityRepo.argon2Hasher = { pw, salt -> NativeCryptoBridge.argon2idHashHex(pw, salt) }
         (engine as? RustBackedEngine)?.let { re ->
+            re.bindOutboxDao(db.outboxDao())
             re.onRatchetSessionChanged = { peerKey, sessJson ->
                 viewModelScope.launch { identityRepo.saveRatchetSession(peerKey, sessJson) }
             }
@@ -175,6 +187,31 @@ class MainViewModel(
             }
             re.onUnifiedPushEndpointChanged = { url ->
                 viewModelScope.launch { identityRepo.saveUnifiedPushEndpoint(url) }
+            }
+            re.onDiscoveredInstance = { kind, address ->
+                viewModelScope.launch {
+                    val id = "$kind:${address.substringAfter("://").substringBefore('/')}"
+                    db.instanceDao().upsert(
+                        InstanceEntity(id, kind, address, "NIP-65 learned", true, 0.5f, 0, false),
+                    )
+                }
+            }
+            re.onDeviceSyncReceived = { syncJson ->
+                viewModelScope.launch { applyIncomingDeviceSync(syncJson) }
+            }
+            re.onGroupRekeyReceived = { gid, newKey ->
+                viewModelScope.launch {
+                    val existing = db.chatDao().observeThreads().first().firstOrNull { it.id == "grp-$gid" }
+                    if (existing != null) {
+                        db.chatDao().upsertThread(
+                            existing.copy(peerOrGroupKeyHex = InviteCodec.encodeStoredGroupRef(gid, newKey)),
+                        )
+                        _statusBanner.value = "Group \"${existing.title}\" rotated its encryption key."
+                    }
+                }
+            }
+            re.onNodeHealthUpdated = { code, online, rtt, blobs ->
+                _nodeHealth.value = _nodeHealth.value + (code to Triple(online, rtt, blobs))
             }
         }
         viewModelScope.launch {
@@ -532,6 +569,72 @@ class MainViewModel(
             val text = engine.listenAcousticCard()
             _statusBanner.value = if (!text.isNullOrBlank()) "Heard offline card: $text" else "No acoustic card detected."
         }
+    }
+
+    fun setNowPlayingEnabled(enabled: Boolean) {
+        MediaNowPlayingBus.enabledByUser = enabled
+        if (!enabled) MediaNowPlayingBus.clear()
+    }
+
+    fun rotateGroupKey(thread: ChatThread) {
+        val (gid, _) = InviteCodec.parseStoredGroupRef(thread.peerOrGroupKeyHex) ?: return
+        val newKey = InviteCodec.randomGroupKeyHex()
+        viewModelScope.launch {
+            db.chatDao().upsertThread(
+                ThreadEntity(
+                    id = thread.id,
+                    peerOrGroupKeyHex = InviteCodec.encodeStoredGroupRef(gid, newKey),
+                    title = thread.title,
+                    isGroup = true,
+                    isPendingRequest = false,
+                    requestReason = "",
+                    memberCount = thread.memberCount,
+                    lastMessagePreview = "Group key rotated",
+                    lastMessageState = DeliveryState.HANDED_TO_NETWORK.name,
+                    lastActivityEpochSec = System.currentTimeMillis() / 1000L,
+                    unreadCount = 0,
+                    personalMailboxNodeId = thread.personalMailboxNodeId,
+                ),
+            )
+            val peerKeys = discoveredPeers.value.map { it.publicKeyHex }
+            engine.sendGroupRekey(gid, newKey, peerKeys)
+            _statusBanner.value = "Rotated encryption key for \"${thread.title}\". Share new QR to re-invite members."
+        }
+    }
+
+    fun syncLinkedDevicesNow() {
+        viewModelScope.launch {
+            val payload = tags.value.joinToString("\n") { "tag:${it.displayName}:${it.visibility.name}" }
+            val ok = engine.publishDeviceSync(payload)
+            _statusBanner.value = if (ok) "Sent encrypted state sync to linked devices." else "Saved locally; will sync when online."
+        }
+    }
+
+    fun refreshPairedNodeHealth() {
+        viewModelScope.launch {
+            val res = engine.pollPairedNodeHealth()
+            if (res.isEmpty()) {
+                _statusBanner.value = "No paired node endpoints saved yet."
+            } else {
+                val up = res.count { it.value.first }
+                _statusBanner.value = "Node health checked: $up/${res.size} reachable."
+            }
+        }
+    }
+
+    private suspend fun applyIncomingDeviceSync(syncText: String) {
+        var added = 0
+        syncText.lines().forEach { line ->
+            if (line.startsWith("tag:")) {
+                val parts = line.split(':', limit = 3)
+                val name = parts.getOrNull(1)?.trim().orEmpty()
+                if (name.isNotBlank()) {
+                    addTagInternal(name, "device-sync")
+                    added += 1
+                }
+            }
+        }
+        if (added > 0) _statusBanner.value = "Synced $added interest(s) from another device."
     }
 
     fun addTag(raw: String, source: String = "manual") {

@@ -260,4 +260,97 @@ mod tests {
             assert_eq!(got[0].payload, b"via-fallback");
         });
     }
+
+    #[test]
+    fn sim_load_spike_and_rate_limit_under_burst() {
+        let mut node = NodeServiceController::new(
+            NodeTier::FullNode,
+            NodeCaps {
+                per_peer_rate_bytes_per_min: 4096,
+                max_daily_relay_bytes: 12_000,
+                ..NodeCaps::default()
+            },
+        );
+        let mut ok_count = 0usize;
+        let mut blocked_count = 0usize;
+        for peer in 1..=5u8 {
+            let pk = [peer; 32];
+            for _ in 0..4 {
+                if node.admit_relay(pk, 1024).is_ok() {
+                    ok_count += 1;
+                } else {
+                    blocked_count += 1;
+                }
+            }
+        }
+        assert!(ok_count > 0 && blocked_count > 0);
+        assert!(node.relayed_bytes_today <= 12_000);
+    }
+
+    #[test]
+    fn sim_mobility_encounter_prophet_handoff() {
+        let mut carrier = MeshRouter::new(HelperCaps::default());
+        let hot_topic = [0xAAu8; 32];
+        let cold_topic = [0xBBu8; 32];
+        // Carrier frequently encounters peers near hot_topic.
+        carrier.record_encounter(hot_topic);
+        carrier.record_encounter(hot_topic);
+        carrier.store_bundle(
+            CarriedBundle {
+                message_id: [1u8; 32],
+                mailbox_topic: cold_topic,
+                payload: vec![1u8; 100],
+                hops_remaining: 3,
+                created_epoch_sec: 10,
+                expires_epoch_sec: 9000,
+                sender_bucket: 1,
+                origin_radio: "ble".into(),
+            },
+            20,
+        );
+        carrier.store_bundle(
+            CarriedBundle {
+                message_id: [2u8; 32],
+                mailbox_topic: hot_topic,
+                payload: vec![2u8; 100],
+                hops_remaining: 3,
+                created_epoch_sec: 15,
+                expires_epoch_sec: 9000,
+                sender_bucket: 2,
+                origin_radio: "ble".into(),
+            },
+            20,
+        );
+        let handoff = carrier.bundles_for_handoff(1);
+        assert_eq!(handoff[0].mailbox_topic, hot_topic);
+    }
+
+    #[test]
+    fn sim_negentropy_and_linked_device_crdt_convergence() {
+        use whinechat_protocol::{
+            negentropy_finish_initiator, negentropy_initiate, negentropy_respond, LwwElementSet,
+        };
+        let mut phone_a = LwwElementSet::default();
+        let mut phone_b = LwwElementSet::default();
+        phone_a.add("Rust", 10);
+        phone_a.add("Cycling", 12);
+        phone_b.add("Rust", 10);
+        phone_b.add("Jazz", 15);
+        phone_b.remove("Cycling", 20);
+        phone_a.merge(&phone_b);
+        phone_b.merge(&phone_a);
+        assert_eq!(phone_a.active_elements(), phone_b.active_elements());
+        assert!(phone_a.contains("jazz") && !phone_a.contains("cycling"));
+
+        let shared = [0x01u8; 32];
+        let a_only = [0x02u8; 32];
+        let b_only = [0x03u8; 32];
+        let sa = vec![(1, shared), (2, a_only)];
+        let sb = vec![(1, shared), (3, b_only)];
+        let q = negentropy_initiate(&sa).unwrap();
+        let r = negentropy_respond(&sb, &q).unwrap();
+        let (have, need) = negentropy_finish_initiator(&sa, &r).unwrap();
+        assert_eq!(have, vec![a_only]);
+        assert_eq!(need, vec![b_only]);
+    }
 }

@@ -93,6 +93,9 @@ interface WhineChatEngine {
     suspend fun broadcastRevocation(revokedPubKeyHex: String, reason: String): Boolean = false
     suspend fun playAcousticCard(): Boolean = false
     suspend fun listenAcousticCard(): String? = null
+    suspend fun publishDeviceSync(syncJson: String): Boolean = false
+    suspend fun pollPairedNodeHealth(): Map<String, Pair<Boolean, Int>> = emptyMap()
+    suspend fun sendGroupRekey(groupId: String, newGroupKeyHex: String, memberPubKeys: List<String>): Boolean = false
     suspend fun pairNodeByCode(pairingCode: String): Result<String>
     suspend fun syncInstances(entries: List<InstanceEntry>)
     suspend fun exportSignedPeerBundle(): String

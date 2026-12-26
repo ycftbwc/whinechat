@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
@@ -98,6 +100,41 @@ data class BlocklistEntity(
     val isMutedOnly: Boolean,
     val source: String,
 )
+
+@Entity(tableName = "outbox_queue")
+data class OutboxEntity(
+    @PrimaryKey val messageId: String,
+    val threadId: String,
+    val targetKeyOrGroupId: String,
+    val isGroup: Boolean,
+    val topic: String,
+    val envelopeJson: String,
+    val attempts: Int,
+    val nextRetryEpochSec: Long,
+    val expiresEpochSec: Long,
+    val createdEpochSec: Long,
+)
+
+@Dao
+interface OutboxDao {
+    @Query("SELECT * FROM outbox_queue ORDER BY createdEpochSec ASC")
+    fun observePending(): Flow<List<OutboxEntity>>
+
+    @Query("SELECT * FROM outbox_queue ORDER BY createdEpochSec ASC")
+    suspend fun getPending(): List<OutboxEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: OutboxEntity)
+
+    @Query("DELETE FROM outbox_queue WHERE messageId = :messageId")
+    suspend fun delete(messageId: String)
+
+    @Query("UPDATE outbox_queue SET attempts = :attempts, nextRetryEpochSec = :nextRetry WHERE messageId = :messageId")
+    suspend fun updateRetry(messageId: String, attempts: Int, nextRetry: Long)
+
+    @Query("DELETE FROM outbox_queue WHERE expiresEpochSec <= :nowSec")
+    suspend fun purgeExpired(nowSec: Long)
+}
 
 @Dao
 interface TagDao {
@@ -201,8 +238,9 @@ interface BlocklistDao {
         LinkedDeviceEntity::class,
         InstanceEntity::class,
         BlocklistEntity::class,
+        OutboxEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class WhineChatDatabase : RoomDatabase() {
@@ -212,8 +250,31 @@ abstract class WhineChatDatabase : RoomDatabase() {
     abstract fun deviceDao(): DeviceDao
     abstract fun instanceDao(): InstanceDao
     abstract fun blocklistDao(): BlocklistDao
+    abstract fun outboxDao(): OutboxDao
 
     companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `outbox_queue` (
+                        `messageId` TEXT NOT NULL,
+                        `threadId` TEXT NOT NULL,
+                        `targetKeyOrGroupId` TEXT NOT NULL,
+                        `isGroup` INTEGER NOT NULL,
+                        `topic` TEXT NOT NULL,
+                        `envelopeJson` TEXT NOT NULL,
+                        `attempts` INTEGER NOT NULL,
+                        `nextRetryEpochSec` INTEGER NOT NULL,
+                        `expiresEpochSec` INTEGER NOT NULL,
+                        `createdEpochSec` INTEGER NOT NULL,
+                        PRIMARY KEY(`messageId`)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
         fun build(context: Context, passphrase: ByteArray): WhineChatDatabase {
             System.loadLibrary("sqlcipher")
             val factory = SupportOpenHelperFactory(passphrase)
@@ -223,6 +284,7 @@ abstract class WhineChatDatabase : RoomDatabase() {
                 "whinechat_encrypted.db",
             )
                 .openHelperFactory(factory)
+                .addMigrations(MIGRATION_1_2)
                 .fallbackToDestructiveMigration(dropAllTables = false)
                 .build()
         }

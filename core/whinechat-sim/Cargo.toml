@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-[dependencies]
+[dev-dependencies]
 whinechat-crypto.workspace = true
 whinechat-protocol.workspace = true
 whinechat-transport.workspace = true
@@ -13,6 +13,3 @@ whinechat-chat.workspace = true
 whinechat-node-core.workspace = true
 x25519-dalek.workspace = true
 tokio.workspace = true
-rand.workspace = true
-serde.workspace = true
-serde_json.workspace = true

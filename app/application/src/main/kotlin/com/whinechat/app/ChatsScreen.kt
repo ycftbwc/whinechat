@@ -155,7 +155,7 @@ fun ChatsListScreen(
             ) {
                 Icon(ConstellationIcons.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Offline tools (.wcbundle, Animated QR, Audio)")
+                Text(stringResource(R.string.chats_offline_tools))
             }
         }
 
@@ -596,6 +596,7 @@ fun ConversationScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     inviteLinkForThread: String? = null,
+    onRotateGroupKey: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var draft by remember { mutableStateOf("") }
@@ -780,6 +781,19 @@ fun ConversationScreen(
                         Icon(ConstellationIcons.Copy, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Copy group invite")
+                    }
+                    if (thread.isGroup) {
+                        OutlinedButton(
+                            onClick = {
+                                onRotateGroupKey()
+                                showInfoSheet = false
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(ConstellationIcons.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.chats_rotate_group_key))
+                        }
                     }
                 } else {
                     Text(

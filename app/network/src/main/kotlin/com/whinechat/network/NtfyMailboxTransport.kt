@@ -12,16 +12,19 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.InetSocketAddress
 import java.net.Proxy
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
 
 /**
  * HTTPS mailbox carrier over public `ntfy` instances from `instances.json`.
  * Rotates across available endpoints and supports optional RFC 8484 DoH and
- * local Tor SOCKS5 (`127.0.0.1:9050`) routing.
+ * local Tor SOCKS5 (`127.0.0.1:9050`) routing, plus failure classification hooks.
  */
 class NtfyMailboxTransport(
     private val useDoh: Boolean = false,
     private val torSocks5Enabled: Boolean = false,
+    private val onFailureSignal: (isDns: Boolean, isTls: Boolean, isTcp: Boolean) -> Unit = { _, _, _ -> },
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -61,6 +64,8 @@ class NtfyMailboxTransport(
                     .post(envelopeJson.toRequestBody("text/plain; charset=utf-8".toMediaType()))
                     .build()
                 client.newCall(req).execute().use { it.isSuccessful }
+            }.onFailure { t ->
+                onFailureSignal(t is UnknownHostException, t is SSLException, t !is UnknownHostException && t !is SSLException)
             }.getOrDefault(false)
             if (ok) return@withContext true to base
         }

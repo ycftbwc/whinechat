@@ -147,7 +147,7 @@ fun NetworkScreen(
 
         // Visible live transports card (no longer hidden inside collapsed accordion).
         ConstellationCard {
-            Text("Active connections", style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.network_active_connections), style = MaterialTheme.typography.titleMedium)
             snapshot.transports.forEach { t ->
                 val dot = if (t.working) extended.success else MaterialTheme.colorScheme.outline
                 Row(
@@ -340,6 +340,11 @@ fun NetworkScreen(
                     )
                     Text(
                         text = "Battery tip: ${NetworkGatewayHelper.oemBatteryTip()}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = stringResource(R.string.network_protocols_note),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

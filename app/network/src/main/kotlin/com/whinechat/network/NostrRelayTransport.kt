@@ -21,9 +21,11 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import java.net.InetSocketAddress
 import java.net.Proxy
+import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.SSLException
 
 /**
  * Persistent TLS WebSocket transport speaking NIP-01 over real public Nostr
@@ -35,6 +37,8 @@ class NostrRelayTransport(
     private val onIncomingCipherEnvelope: (envelopeJson: String) -> Unit,
     private val onRelayAcceptedEvent: (eventId: String, msgIdHint: String?) -> Unit,
     private val onStatusChanged: (connectedCount: Int, totalTarget: Int, latencyMs: Int, note: String) -> Unit,
+    private val onFailureSignal: (isDns: Boolean, isTls: Boolean, isTcp: Boolean) -> Unit = { _, _, _ -> },
+    private val onDiscoveredRelayUrl: (url: String) -> Unit = {},
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -71,10 +75,12 @@ class NostrRelayTransport(
     private val latencies = ConcurrentHashMap<String, Int>()
     private val pendingEventMsgIds = ConcurrentHashMap<String, String>()
     private val inboxTopics = ConcurrentHashMap.newKeySet<String>()
+    private val rendezvousTopics = ConcurrentHashMap.newKeySet<String>()
     private val targetCount = AtomicInteger(3)
     private var localSeedHex: String = ""
     private var localEd25519Hex: String = ""
     private var poolUrls: List<String> = emptyList()
+    private val idByUrl = ConcurrentHashMap<String, String>()
 
     fun configureIdentity(seedHex: String, ed25519Hex: String) {
         localSeedHex = seedHex
@@ -92,18 +98,33 @@ class NostrRelayTransport(
         }
     }
 
+    fun setTagRendezvousTopics(topics: List<String>) {
+        rendezvousTopics.clear()
+        rendezvousTopics.add("whinechat")
+        topics.take(10).forEach { if (it.isNotBlank()) rendezvousTopics.add(it) }
+        sockets.values.forEach { subscribeDiscovery(it) }
+    }
+
     fun start(instances: List<InstanceEntry>, maxRelays: Int = 3) {
-        poolUrls = instances
-            .filter { it.enabled && it.kind == "nostr" && it.address.startsWith("wss://") }
-            .map { it.address.trim() }
-            .distinct()
+        val enabledRelays = instances.filter { it.enabled && it.kind == "nostr" && it.address.startsWith("wss://") }
+        enabledRelays.forEach { idByUrl[it.address.trim()] = it.id }
+        poolUrls = enabledRelays.map { it.address.trim() }.distinct()
         if (poolUrls.isEmpty()) {
             onStatusChanged(0, 0, 0, "No relays enabled")
             return
         }
         val target = maxRelays.coerceAtMost(poolUrls.size)
         targetCount.set(target)
-        val chosen = poolUrls.take(target)
+
+        // Use Rust health-weighted diverse operator subset selection.
+        val pickedJson = NativeCryptoBridge.poolPickSubsetJson("nostr", target)
+        val pickedUrls = runCatching {
+            json.parseToJsonElement(pickedJson).jsonArray
+                .mapNotNull { it.jsonObject["address"]?.jsonPrimitive?.content?.trim() }
+                .filter { it.startsWith("wss://") }
+        }.getOrDefault(emptyList())
+        val chosen = if (pickedUrls.isNotEmpty()) pickedUrls.take(target) else poolUrls.take(target)
+
         sockets.keys.filter { it !in chosen }.forEach { url ->
             sockets.remove(url)?.close(1000, "rotation")
         }
@@ -123,6 +144,9 @@ class NostrRelayTransport(
                     val rtt = ((System.nanoTime() - startedNs) / 1_000_000L).toInt().coerceAtLeast(1)
                     latencies[url] = rtt
                     sockets[url] = webSocket
+                    idByUrl[url]?.let { id ->
+                        NativeCryptoBridge.poolRecordOutcome(id, true, rtt, 256L, System.currentTimeMillis() / 1000L)
+                    }
                     subscribeDiscovery(webSocket)
                     subscribeInbox(webSocket)
                     emitStatus()
@@ -135,6 +159,13 @@ class NostrRelayTransport(
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     sockets.remove(url)
                     latencies.remove(url)
+                    idByUrl[url]?.let { id ->
+                        NativeCryptoBridge.poolRecordOutcome(id, false, 0, 0L, System.currentTimeMillis() / 1000L)
+                    }
+                    val isDns = t is UnknownHostException
+                    val isTls = t is SSLException
+                    val isTcp = !isDns && !isTls
+                    onFailureSignal(isDns, isTls, isTcp)
                     emitStatus()
                     // Try next fallback relay from pool if available.
                     val replacement = poolUrls.firstOrNull { !sockets.containsKey(it) && it != url }
@@ -154,18 +185,31 @@ class NostrRelayTransport(
     }
 
     private fun subscribeDiscovery(ws: WebSocket) {
+        val topics = if (rendezvousTopics.isNotEmpty()) rendezvousTopics.toList() else listOf("whinechat")
         val req = buildJsonArray {
             add("REQ")
             add("wc-disc")
             add(
                 buildJsonObject {
                     put("kinds", buildJsonArray { add(30078) })
-                    put("#t", buildJsonArray { add("whinechat") })
+                    put("#t", buildJsonArray { topics.forEach { add(it) } })
                     put("limit", 30)
                 },
             )
         }.toString()
         ws.send(req)
+        // Also listen for NIP-65 relay-list discovery events (kind 10002).
+        val nip65 = buildJsonArray {
+            add("REQ")
+            add("wc-nip65")
+            add(
+                buildJsonObject {
+                    put("kinds", buildJsonArray { add(10002) })
+                    put("limit", 12)
+                },
+            )
+        }.toString()
+        ws.send(nip65)
     }
 
     private fun subscribeInbox(ws: WebSocket) {
@@ -200,6 +244,9 @@ class NostrRelayTransport(
         val tagsJson = buildJsonArray {
             addJsonArray { add("d"); add("whinechat-presence") }
             addJsonArray { add("t"); add("whinechat") }
+            rendezvousTopics.filter { it != "whinechat" }.take(6).forEach { rt ->
+                addJsonArray { add("t"); add(rt) }
+            }
         }.toString()
         val signed = NativeCryptoBridge.signNostrEventJson(
             seedHex = localSeedHex,
@@ -276,6 +323,17 @@ class NostrRelayTransport(
                     )
                 } else if (kind == 30079) {
                     onIncomingCipherEnvelope(content)
+                } else if (kind == 10002) {
+                    val tagsArr = ev["tags"]?.jsonArray.orEmpty()
+                    tagsArr.forEach { tagEl ->
+                        val row = runCatching { tagEl.jsonArray }.getOrNull() ?: return@forEach
+                        if (row.getOrNull(0)?.jsonPrimitive?.content == "r") {
+                            val url = row.getOrNull(1)?.jsonPrimitive?.content?.trim().orEmpty()
+                            if (url.startsWith("wss://") && url.length in 10..128) {
+                                onDiscoveredRelayUrl(url)
+                            }
+                        }
+                    }
                 }
             }
 

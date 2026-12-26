@@ -7,13 +7,42 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import javax.net.ssl.SNIHostName
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
+
+data class MqttEndpoint(
+    val host: String,
+    val port: Int,
+    val useTls: Boolean,
+)
 
 /**
- * Minimal pure-Kotlin anonymous MQTT 3.1.1 carrier (CONNECT, SUBSCRIBE,
- * QoS-0 PUBLISH, PINGREQ) over bundled public brokers under strict byte caps.
+ * Pure-Kotlin anonymous MQTT 3.1.1 carrier supporting both TLS (`tls://`,
+ * `ssl://`, `mqtts://`, port `8883` with proper SNI) and plain TCP (`tcp://`,
+ * `mqtt://`, port `1883`) for bundled brokers.
  */
 object MqttCarrierTransport {
     const val MAX_PUBLISH_BYTES = 16 * 1024
+
+    fun parseEndpoint(raw: String): MqttEndpoint? {
+        val lower = raw.trim().lowercase()
+        val useTls = lower.startsWith("tls://") || lower.startsWith("ssl://") || lower.startsWith("mqtts://")
+        val stripped = raw.trim()
+            .removePrefix("tls://")
+            .removePrefix("TLS://")
+            .removePrefix("ssl://")
+            .removePrefix("mqtts://")
+            .removePrefix("tcp://")
+            .removePrefix("mqtt://")
+            .substringBefore('/')
+        val idx = stripped.lastIndexOf(':')
+        val host = if (idx > 0) stripped.substring(0, idx).trim() else stripped.trim()
+        val defaultPort = if (useTls) 8883 else 1883
+        val port = if (idx > 0) stripped.substring(idx + 1).toIntOrNull() ?: defaultPort else defaultPort
+        val effectiveTls = useTls || port == 8883
+        return if (host.isNotBlank() && port in 1..65535) MqttEndpoint(host, port, effectiveTls) else null
+    }
 
     fun encodeConnect(clientId: String, keepAliveSec: Int = 60): ByteArray {
         val vh = byteArrayOf(0x00, 0x04, 'M'.code.toByte(), 'Q'.code.toByte(), 'T'.code.toByte(), 'T'.code.toByte(), 0x04, 0x02)
@@ -64,6 +93,21 @@ object MqttCarrierTransport {
 
     fun encodePingReq(): ByteArray = byteArrayOf(0xC0.toByte(), 0x00)
 
+    private fun openConnectedSocket(ep: MqttEndpoint, timeoutMs: Int = 4_000): Socket {
+        val raw = Socket()
+        raw.connect(InetSocketAddress(ep.host, ep.port), timeoutMs)
+        raw.soTimeout = timeoutMs
+        if (!ep.useTls) return raw
+        val sslFactory = SSLSocketFactory.getDefault() as SSLSocketFactory
+        val ssl = sslFactory.createSocket(raw, ep.host, ep.port, true) as SSLSocket
+        val params = ssl.sslParameters
+        params.serverNames = listOf(SNIHostName(ep.host))
+        ssl.sslParameters = params
+        ssl.soTimeout = timeoutMs
+        ssl.startHandshake()
+        return ssl
+    }
+
     suspend fun publishOnce(
         instances: List<InstanceEntry>,
         topic: String,
@@ -73,16 +117,14 @@ object MqttCarrierTransport {
         if (body.size > MAX_PUBLISH_BYTES) return@withContext false to "Payload exceeds MQTT cap"
         val brokers = instances
             .filter { it.enabled && it.kind == "mqtt" }
-            .mapNotNull { parseHostPort(it.address) }
+            .mapNotNull { parseEndpoint(it.address) }
         if (brokers.isEmpty()) return@withContext false to "No MQTT brokers enabled"
 
         val clientId = "wc-${(System.nanoTime() and 0xFFFFFF).toString(16)}"
         val fullTopic = "whinechat/v1/$topic"
-        for ((host, port) in brokers.take(2)) {
+        for (ep in brokers.take(2)) {
             val ok = runCatching {
-                Socket().use { s ->
-                    s.connect(InetSocketAddress(host, port), 4_000)
-                    s.soTimeout = 4_000
+                openConnectedSocket(ep).use { s ->
                     val out = s.getOutputStream()
                     val inp = s.getInputStream()
                     out.write(encodeConnect(clientId))
@@ -97,17 +139,65 @@ object MqttCarrierTransport {
                     true
                 }
             }.getOrDefault(false)
-            if (ok) return@withContext true to "$host:$port"
+            if (ok) return@withContext true to "${if (ep.useTls) "tls://" else ""}${ep.host}:${ep.port}"
         }
         false to "MQTT brokers unreachable"
     }
 
-    private fun parseHostPort(raw: String): Pair<String, Int>? {
-        val stripped = raw.trim().removePrefix("tcp://").removePrefix("mqtt://").substringBefore('/')
-        val idx = stripped.lastIndexOf(':')
-        val host = if (idx > 0) stripped.substring(0, idx) else stripped
-        val port = if (idx > 0) stripped.substring(idx + 1).toIntOrNull() ?: 1883 else 1883
-        return if (host.isNotBlank() && port in 1..65535) host to port else null
+    suspend fun subscribeAndPollOnce(
+        instances: List<InstanceEntry>,
+        topics: List<String>,
+        timeoutMs: Int = 2_000,
+    ): List<String> = withContext(Dispatchers.IO) {
+        if (topics.isEmpty()) return@withContext emptyList()
+        val ep = instances
+            .filter { it.enabled && it.kind == "mqtt" }
+            .mapNotNull { parseEndpoint(it.address) }
+            .firstOrNull() ?: return@withContext emptyList()
+        val collected = mutableListOf<String>()
+        runCatching {
+            openConnectedSocket(ep, timeoutMs = 3_500).use { s ->
+                s.soTimeout = timeoutMs
+                val out = s.getOutputStream()
+                val inp = s.getInputStream()
+                out.write(encodeConnect("wc-sub-${(System.nanoTime() and 0xFFFFFF).toString(16)}"))
+                out.flush()
+                val connAck = readExact(inp, 4)
+                if (connAck == null || connAck[0] != 0x20.toByte() || connAck[3] != 0x00.toByte()) return@use
+                topics.take(6).forEachIndexed { idx, t ->
+                    out.write(encodeSubscribe(idx + 1, "whinechat/v1/$t"))
+                }
+                out.flush()
+                repeat(4) {
+                    val header = inp.read()
+                    if (header < 0) return@use
+                    val remLen = readVarInt(inp) ?: return@use
+                    val frame = readExact(inp, remLen) ?: return@use
+                    if ((header and 0xF0) == 0x30 && frame.size >= 2) {
+                        val tLen = ((frame[0].toInt() and 0xFF) shl 8) or (frame[1].toInt() and 0xFF)
+                        val bodyStart = 2 + tLen
+                        if (bodyStart < frame.size) {
+                            val text = String(frame, bodyStart, frame.size - bodyStart, Charsets.UTF_8)
+                            if (text.startsWith("{")) collected += text
+                        }
+                    }
+                }
+            }
+        }
+        collected
+    }
+
+    private fun readVarInt(inp: InputStream): Int? {
+        var mult = 1
+        var value = 0
+        repeat(4) {
+            val b = inp.read()
+            if (b < 0) return null
+            value += (b and 0x7F) * mult
+            if ((b and 0x80) == 0) return value
+            mult *= 128
+        }
+        return null
     }
 
     private fun readExact(inp: InputStream, count: Int): ByteArray? {

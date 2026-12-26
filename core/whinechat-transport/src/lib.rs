@@ -11,7 +11,7 @@ pub use carriers::{
     TorBridgeLine, I2P_SAM_HELLO,
 };
 pub use escalation::{classify_blocking, BlockingClass, EscalationController, FailureSignals};
-pub use libp2p_overlay::{build_overlay_swarm, OverlayConfig, WhineChatBehaviour};
+pub use libp2p_overlay::{build_overlay_swarm, OverlayConfig, WhineChatBehaviour, WhineChatBehaviourEvent};
 pub use pool::{InstancePool, PublicInstance};
 pub use traits::{
     CostEstimate, FingerprintRisk, Transport, TransportError, TransportFrame, TransportHealth,

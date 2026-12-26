@@ -62,7 +62,10 @@ jobs:
       - name: Build multi-ABI release APKs
         working-directory: app
         run: gradle :application:assembleRelease -PabiMode=release --parallel --build-cache --stacktrace
-      - name: Package release assets and checksums
+      - name: Package release assets, sign (if secret present), and compute checksums
+        env:
+          RELEASE_ED25519_PEM_BASE64: ${{ secrets.RELEASE_ED25519_PEM_BASE64 }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           mkdir -p dist
           cp app/application/build/outputs/apk/release/*.apk dist/
@@ -70,6 +73,7 @@ jobs:
           tar -czf dist/whinechat-node-aarch64-linux-musl.tar.gz -C target/aarch64-unknown-linux-musl/release whinechat-node -C "$PWD" node/systemd/whinechat-node.service node/config.example.toml node/install.sh
           cp core/data/instances.json dist/instances.json
           (cd dist && rm -f SHA256SUMS.txt && sha256sum * > ../SHA256SUMS.txt && mv ../SHA256SUMS.txt .)
+          python3 scripts/sign_release.py dist
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

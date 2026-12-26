@@ -12,7 +12,7 @@ use futures::StreamExt;
 use qrcode::{render::unicode, QrCode};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -26,7 +26,7 @@ use whinechat_node_core::{
     NodeCaps, NodeServiceController, NodeTier, ReachabilityClass, ReachabilityEvidence,
 };
 use whinechat_protocol::{ContactCard, UpdateManifest};
-use whinechat_transport::{build_overlay_swarm, OverlayConfig};
+use whinechat_transport::{build_overlay_swarm, OverlayConfig, WhineChatBehaviourEvent};
 
 const BUNDLED_INSTANCES_JSON: &str = include_str!("../../core/data/instances.json");
 const MAX_LINE_BYTES: usize = 256 * 1024;
@@ -110,6 +110,8 @@ struct RuntimeStatus {
     upnp_external_ip: Option<String>,
     natpmp_port: Option<u16>,
     stun_observed: Vec<String>,
+    connected_peers: u64,
+    autonat_dialbacks: u64,
     stored_blobs: u64,
     mailbox_bytes: u64,
     relayed_bytes_today: u64,
@@ -257,6 +259,8 @@ struct SharedNodeState {
     upnp_ext_ip: Mutex<Option<String>>,
     natpmp_port: Mutex<Option<u16>>,
     stun_observed: Mutex<Vec<String>>,
+    seen_peers: Mutex<HashSet<String>>,
+    autonat_peers: Mutex<HashSet<String>>,
     libp2p_port: u16,
 }
 
@@ -292,7 +296,7 @@ fn default_gateway_guess(local_ip: Option<Ipv4Addr>) -> Option<Ipv4Addr> {
     }
 }
 
-fn bundled_stun_servers(limit: usize) -> Vec<String> {
+fn bundled_instances_by_kind(kind: &str, limit: usize) -> Vec<String> {
     let Ok(val) = serde_json::from_str::<serde_json::Value>(BUNDLED_INSTANCES_JSON) else {
         return vec![];
     };
@@ -300,12 +304,61 @@ fn bundled_stun_servers(limit: usize) -> Vec<String> {
         .and_then(|v| v.as_array())
         .map(|arr| {
             arr.iter()
-                .filter(|item| item.get("kind").and_then(|k| k.as_str()) == Some("stun"))
+                .filter(|item| item.get("kind").and_then(|k| k.as_str()) == Some(kind))
                 .filter_map(|item| item.get("address").and_then(|a| a.as_str()).map(ToString::to_string))
                 .take(limit)
                 .collect()
         })
         .unwrap_or_default()
+}
+
+fn bundled_stun_servers(limit: usize) -> Vec<String> {
+    bundled_instances_by_kind("stun", limit)
+}
+
+async fn run_dialback_check(host: &str, port: u16) -> bool {
+    let target = format!("{host}:{port}");
+    matches!(
+        tokio::time::timeout(Duration::from_secs(2), TcpStream::connect(&target)).await,
+        Ok(Ok(_))
+    )
+}
+
+async fn sync_ntfy_bridge(state: Arc<SharedNodeState>) {
+    let urls = bundled_instances_by_kind("ntfy", 2);
+    if urls.is_empty() {
+        return;
+    }
+    let client = match reqwest::Client::builder().timeout(Duration::from_secs(5)).build() {
+        Ok(c) => c,
+        Err(_) => return,
+    };
+    let topic = format!("wc-node-{}", state.id.short_fingerprint.to_lowercase());
+    let now = now_epoch_sec();
+    for base in urls {
+        let url = format!("{}/{}/json?poll=1&since=all", base.trim_end_matches('/'), topic);
+        if let Ok(resp) = client.get(&url).send().await {
+            if let Ok(body) = resp.text().await {
+                for line in body.lines().filter(|l| !l.trim().is_empty()) {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
+                        if let Some(msg) = v.get("message").and_then(|m| m.as_str()) {
+                            if msg.starts_with('{') {
+                                if let Ok(db) = state.db.lock() {
+                                    let _ = db.put_blob(
+                                        &topic,
+                                        msg,
+                                        DEFAULT_TTL_SEC,
+                                        state.cfg.max_mailbox_mb * 1024 * 1024,
+                                        now,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn load_or_create_node_identity(dir: &Path) -> Result<(StoredNodeIdentity, IdentityKeypair)> {
@@ -362,6 +415,8 @@ fn write_runtime_status(state: &SharedNodeState) {
         upnp_external_ip: state.upnp_ext_ip.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         natpmp_port: *state.natpmp_port.lock().unwrap_or_else(|e| e.into_inner()),
         stun_observed: state.stun_observed.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+        connected_peers: state.seen_peers.lock().map(|s| s.len() as u64).unwrap_or(0),
+        autonat_dialbacks: state.autonat_peers.lock().map(|s| s.len() as u64).unwrap_or(0),
         stored_blobs: blobs,
         mailbox_bytes,
         relayed_bytes_today: relayed_today,
@@ -568,7 +623,23 @@ async fn handle_client(stream: TcpStream, state: Arc<SharedNodeState>) {
             let _ = wr.write_all(err).await;
             break;
         }
-        let resp = handle_request_json(&state, line.trim(), &peer_bucket);
+        let trimmed = line.trim();
+        let resp = if let Ok(req) = serde_json::from_str::<serde_json::Value>(trimmed) {
+            if req.get("op").and_then(|v| v.as_str()) == Some("check_dialback") {
+                let host = req.get("host").and_then(|v| v.as_str()).unwrap_or("").trim();
+                let port = req.get("port").and_then(|v| v.as_u64()).unwrap_or(4001) as u16;
+                let reachable = !host.is_empty() && port > 0 && run_dialback_check(host, port).await;
+                serde_json::json!({
+                    "ok": true,
+                    "reachable": reachable,
+                    "checker": format!("WC-{}", state.id.short_fingerprint),
+                })
+            } else {
+                handle_request_json(&state, trimmed, &peer_bucket)
+            }
+        } else {
+            handle_request_json(&state, trimmed, &peer_bucket)
+        };
         let Ok(mut out) = serde_json::to_vec(&resp) else {
             break;
         };
@@ -631,8 +702,8 @@ async fn main() -> Result<()> {
                         println!("NAT-PMP mapped port: {p}");
                     }
                     println!(
-                        "Mailbox: {} blobs ({} bytes) | Relayed today: {} bytes | Paired clients: {}",
-                        st.stored_blobs, st.mailbox_bytes, st.relayed_bytes_today, st.paired_clients
+                        "Peers seen: {} | AutoNAT confirmations: {} | Mailbox: {} blobs ({} bytes) | Relayed today: {} bytes | Paired clients: {}",
+                        st.connected_peers, st.autonat_dialbacks, st.stored_blobs, st.mailbox_bytes, st.relayed_bytes_today, st.paired_clients
                     );
                     println!(
                         "Caps: {} MB/day relay, {} MB mailbox, {} circuits",
@@ -771,6 +842,8 @@ async fn main() -> Result<()> {
                 upnp_ext_ip: Mutex::new(None),
                 natpmp_port: Mutex::new(None),
                 stun_observed: Mutex::new(vec![]),
+                seen_peers: Mutex::new(HashSet::new()),
+                autonat_peers: Mutex::new(HashSet::new()),
                 libp2p_port,
             });
 
@@ -838,6 +911,15 @@ async fn main() -> Result<()> {
                     if let Ok(addr) = format!("/ip4/0.0.0.0/udp/{libp2p_port}/quic-v1").parse() {
                         let _ = s.listen_on(addr);
                     }
+                    // Bootstrap Kademlia from bundled libp2p multiaddrs in instances.json.
+                    for raw in bundled_instances_by_kind("libp2p", 5) {
+                        if let Ok(mut ma) = raw.parse::<libp2p::Multiaddr>() {
+                            if let Some(libp2p::multiaddr::Protocol::P2p(pid)) = ma.pop() {
+                                s.behaviour_mut().kad.add_address(&pid, ma);
+                            }
+                        }
+                    }
+                    let _ = s.behaviour_mut().kad.bootstrap();
                     tracing::info!("libp2p overlay swarm started on port {}", libp2p_port);
                     Some(s)
                 }
@@ -869,10 +951,43 @@ async fn main() -> Result<()> {
                             }
                         }
                         event = swarm.select_next_some() => {
-                            let _ = event;
+                            if let libp2p::swarm::SwarmEvent::Behaviour(ev) = event {
+                                match ev {
+                                    WhineChatBehaviourEvent::Identify(libp2p::identify::Event::Received { peer_id, .. }) => {
+                                        if let Ok(mut sp) = state.seen_peers.lock() {
+                                            sp.insert(peer_id.to_string());
+                                        }
+                                    }
+                                    WhineChatBehaviourEvent::Mdns(libp2p::mdns::Event::Discovered(list)) => {
+                                        if let Ok(mut sp) = state.seen_peers.lock() {
+                                            for (pid, addr) in list {
+                                                sp.insert(pid.to_string());
+                                                swarm.behaviour_mut().kad.add_address(&pid, addr);
+                                            }
+                                        }
+                                    }
+                                    WhineChatBehaviourEvent::Autonat(libp2p::autonat::Event::OutboundProbe(libp2p::autonat::OutboundProbeEvent::Response { peer, .. })) => {
+                                        if let Ok(mut ap) = state.autonat_peers.lock() {
+                                            ap.insert(peer.to_string());
+                                        }
+                                    }
+                                    WhineChatBehaviourEvent::Autonat(libp2p::autonat::Event::StatusChanged { new, .. }) => {
+                                        if matches!(new, libp2p::autonat::NatStatus::Public(_)) {
+                                            if let Ok(mut r) = state.reachability.lock() {
+                                                *r = ReachabilityClass::PublicIpv4;
+                                            }
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
                         }
                         _ = tick.tick() => {
                             write_runtime_status(&state);
+                            if cfg.publish_as_public_bridge {
+                                let st = Arc::clone(&state);
+                                tokio::spawn(async move { sync_ntfy_bridge(st).await });
+                            }
                         }
                         _ = &mut shutdown => {
                             break;

@@ -275,6 +275,33 @@ class DirectTcpTransport(
         }.getOrDefault(emptyList())
     }
 
+    suspend fun pingNode(host: String, port: Int): Triple<Boolean, Int, Int> {
+        val started = System.nanoTime()
+        val resp = rpcNode(host, port, """{"op":"ping"}""") ?: return Triple(false, 0, 0)
+        val rtt = ((System.nanoTime() - started) / 1_000_000L).toInt().coerceAtLeast(1)
+        return runCatching {
+            val obj = json.parseToJsonElement(resp).jsonObject
+            val ok = obj["ok"]?.jsonPrimitive?.content == "true"
+            val blobs = obj["blobs"]?.jsonPrimitive?.intOrNull ?: 0
+            Triple(ok, rtt, blobs)
+        }.getOrDefault(Triple(false, 0, 0))
+    }
+
+    suspend fun checkDialback(host: String, port: Int, myHost: String, myPort: Int): Boolean {
+        val resp = rpcNode(
+            host,
+            port,
+            buildJsonObject {
+                put("op", "check_dialback")
+                put("host", myHost)
+                put("port", myPort)
+            }.toString(),
+        ) ?: return false
+        return runCatching {
+            json.parseToJsonElement(resp).jsonObject["reachable"]?.jsonPrimitive?.content == "true"
+        }.getOrDefault(false)
+    }
+
     suspend fun sendHello(
         host: String,
         port: Int,

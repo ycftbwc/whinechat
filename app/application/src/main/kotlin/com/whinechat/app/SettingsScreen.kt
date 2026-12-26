@@ -93,6 +93,9 @@ fun SettingsScreen(
     onImportBackup: (String, String) -> Unit = { _, _ -> },
     onStartApkServer: () -> String? = { null },
     onStopApkServer: () -> Unit = {},
+    nodeHealth: Map<String, Triple<Boolean, Int, Int>> = emptyMap(),
+    onRefreshNodeHealth: () -> Unit = {},
+    onSyncDevices: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var pairCode by remember { mutableStateOf("") }
@@ -249,6 +252,30 @@ fun SettingsScreen(
                     if (!d.isCurrent && !d.isRevoked) {
                         OutlinedButton(onClick = { onRevokeDevice(d.deviceId) }) { Text("Revoke") }
                     }
+                }
+            }
+            if (nodeHealth.isNotEmpty()) {
+                nodeHealth.forEach { (code, stats) ->
+                    val (online, rtt, blobs) = stats
+                    Text(
+                        text = "$code · ${if (online) "Online" else "Offline"} · ${rtt}ms · $blobs blobs held",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (online) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm)) {
+                OutlinedButton(
+                    onClick = onRefreshNodeHealth,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Check node health")
+                }
+                OutlinedButton(
+                    onClick = onSyncDevices,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Sync linked devices")
                 }
             }
             Row(

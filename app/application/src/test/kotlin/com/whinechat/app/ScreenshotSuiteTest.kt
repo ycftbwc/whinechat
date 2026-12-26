@@ -72,7 +72,7 @@ class ScreenshotSuiteTest {
     )
 
     private val sampleNetwork = NetworkSnapshot(
-        plainStatusSentence = "Online via 3 public relays and active on local mesh.",
+        plainStatusSentence = "Online through 3 public bridges and active nearby.",
         isOnline = true,
         meshMode = MeshMode.DEFAULT,
         nodeTier = NodeTier.HELPER,
@@ -85,20 +85,20 @@ class ScreenshotSuiteTest {
         peersHelped = 4,
         helperBytesToday = 340_000L,
         meshBatteryEstimatePct = 0.6f,
-        coreInfo = "Rust core 0.3.0 · HW AES-256-GCM",
+        coreInfo = "Rust core 0.4.0 · HW AES-256-GCM",
         unifiedPushStatus = "Registered",
         outboxPendingCount = 0,
         bundlePoolCount = 3,
         transports = listOf(
-            TransportStatusItem("direct_ip", "Direct TCP / LAN", 1, true, statusNote = "Listening on 192.168.1.42:4001"),
-            TransportStatusItem("mdns", "Local Wi-Fi (mDNS)", 1, true, statusNote = "Active on LAN · 1 local peer"),
-            TransportStatusItem("ble_mesh", "Bluetooth mesh", 1, true, statusNote = "Scanning, advertising & GATT"),
-            TransportStatusItem("wifi_aware", "Wi-Fi Aware / Direct", 1, true, statusNote = "Wi-Fi Aware attached"),
-            TransportStatusItem("nostr", "Public relays (Nostr)", 2, true, latencyMs = 140, statusNote = "Connected (3/3 relays)"),
-            TransportStatusItem("ntfy", "HTTPS mailbox (ntfy)", 3, true, statusNote = "Synced mailbox"),
-            TransportStatusItem("mqtt", "Public broker (MQTT)", 3, false, statusNote = "Standby"),
-            TransportStatusItem("dht", "Internet overlay (DHT)", 2, true, latencyMs = 88, statusNote = "DHT 88ms"),
-            TransportStatusItem("stun", "STUN reachability", 1, true, latencyMs = 42, statusNote = "203.0.113.5:4001"),
+            TransportStatusItem("direct_ip", "Direct local network", 1, true, statusNote = "192.168.1.42:4001"),
+            TransportStatusItem("mdns", "Local Wi-Fi discovery", 1, true, statusNote = "Active · 1 nearby"),
+            TransportStatusItem("ble_mesh", "Nearby Bluetooth", 1, true, statusNote = "Scanning & sharing"),
+            TransportStatusItem("wifi_aware", "Direct Wi-Fi link", 1, true, statusNote = "Ready"),
+            TransportStatusItem("nostr", "Public internet bridges", 2, true, latencyMs = 140, statusNote = "3/3 connected"),
+            TransportStatusItem("ntfy", "Encrypted dropboxes", 3, true, statusNote = "Synced"),
+            TransportStatusItem("mqtt", "Open message brokers", 3, false, statusNote = "Standby"),
+            TransportStatusItem("dht", "Open peer directory", 2, true, latencyMs = 88, statusNote = "OK"),
+            TransportStatusItem("stun", "Incoming connection check", 1, true, latencyMs = 42, statusNote = "203.0.113.5:4001"),
         ),
     )
 

@@ -39,6 +39,17 @@ data class CoreEscalationStatus(
     val plainStatus: String,
 )
 
+data class CoreSealedEnvelopeResult(
+    val senderPubkeyHex: String,
+    val ratchetMsgJson: String,
+)
+
+data class CoreErasureShards(
+    val shardLen: Int,
+    val originalLen: Int,
+    val shardsJson: String,
+)
+
 /**
  * Clean reflection facade over UniFFI-generated `uniffi.whinechat_ffi` exports,
  * with safe JVM/Android fallbacks so unit tests and environments without `.so`
@@ -501,6 +512,255 @@ object NativeCryptoBridge {
             cls.getMethod("tryUpnpUnmapBlocking", Int::class.javaPrimitiveType)
                 .invoke(null, localPort) as? Boolean ?: false
         }.getOrDefault(false)
+    }
+
+    fun ratchetInitBobFromSeedJson(mySeedHex: String, sharedSecretHex: String): String {
+        val cls = ffiClass ?: return ""
+        return runCatching {
+            cls.getMethod("ratchetInitBobFromSeedJson", String::class.java, String::class.java)
+                .invoke(null, mySeedHex, sharedSecretHex) as? String ?: ""
+        }.getOrDefault("")
+    }
+
+    fun sealSenderEnvelopeBase64(
+        recipientMailboxKeyHex: String,
+        senderPubkeyHex: String,
+        ratchetMsgJson: String,
+    ): String {
+        val cls = ffiClass ?: return ""
+        return runCatching {
+            cls.getMethod(
+                "sealSenderEnvelopeBase64",
+                String::class.java,
+                String::class.java,
+                String::class.java,
+            ).invoke(null, recipientMailboxKeyHex, senderPubkeyHex, ratchetMsgJson) as? String ?: ""
+        }.getOrDefault("")
+    }
+
+    fun openSenderEnvelopeBase64(
+        recipientMailboxKeyHex: String,
+        sealedB64: String,
+    ): CoreSealedEnvelopeResult? {
+        val cls = ffiClass ?: return null
+        return runCatching {
+            val rec = cls.getMethod("openSenderEnvelopeBase64", String::class.java, String::class.java)
+                .invoke(null, recipientMailboxKeyHex, sealedB64) ?: return null
+            val rc = rec.javaClass
+            val sender = rc.getMethod("getSenderPubkeyHex").invoke(rec) as String
+            val msg = rc.getMethod("getRatchetMsgJson").invoke(rec) as String
+            if (sender.isBlank() || msg.isBlank()) null else CoreSealedEnvelopeResult(sender, msg)
+        }.getOrNull()
+    }
+
+    fun derivePrivateMailboxTopicHex(sharedSecretHex: String, epochHour: Long): String {
+        val cls = ffiClass
+        if (cls != null) {
+            val res = runCatching {
+                cls.getMethod("derivePrivateMailboxTopicHex", String::class.java, Long::class.javaPrimitiveType)
+                    .invoke(null, sharedSecretHex, epochHour) as? String
+            }.getOrNull()
+            if (!res.isNullOrBlank()) return res
+        }
+        val d = MessageDigest.getInstance("SHA-256").digest("wc-mbx-v1:$sharedSecretHex:$epochHour".toByteArray())
+        return d.joinToString("") { "%02x".format(it) }
+    }
+
+    fun deriveRendezvousTopicHex(tag: String, geohashCell: String?, epochDay: Long): String {
+        val cls = ffiClass
+        if (cls != null) {
+            val res = runCatching {
+                cls.getMethod("deriveRendezvousTopicHex", String::class.java, String::class.java, Long::class.javaPrimitiveType)
+                    .invoke(null, tag, geohashCell, epochDay) as? String
+            }.getOrNull()
+            if (!res.isNullOrBlank()) return res
+        }
+        val clean = tag.trim().lowercase()
+        val geo = geohashCell?.trim()?.lowercase().orEmpty()
+        val d = MessageDigest.getInstance("SHA-256").digest("wc-rnd-v1:$epochDay:$clean:$geo".toByteArray())
+        return d.joinToString("") { "%02x".format(it) }
+    }
+
+    fun erasureEncodeBase64(payloadB64: String, dataShards: Int = 3, recoveryShards: Int = 2): CoreErasureShards? {
+        val cls = ffiClass ?: return null
+        return runCatching {
+            val rec = cls.getMethod(
+                "erasureEncodeBase64",
+                String::class.java,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+            ).invoke(null, payloadB64, dataShards, recoveryShards) ?: return null
+            val rc = rec.javaClass
+            CoreErasureShards(
+                shardLen = (rc.getMethod("getShardLen").invoke(rec) as Number).toInt(),
+                originalLen = (rc.getMethod("getOriginalLen").invoke(rec) as Number).toInt(),
+                shardsJson = rc.getMethod("getShardsJson").invoke(rec) as String,
+            )
+        }.getOrNull()
+    }
+
+    fun erasureDecodeBase64(
+        dataShards: Int,
+        recoveryShards: Int,
+        shardLen: Int,
+        originalLen: Int,
+        shardsJson: String,
+    ): String {
+        val cls = ffiClass ?: return ""
+        return runCatching {
+            cls.getMethod(
+                "erasureDecodeBase64",
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                String::class.java,
+            ).invoke(null, dataShards, recoveryShards, shardLen, originalLen, shardsJson) as? String ?: ""
+        }.getOrDefault("")
+    }
+
+    fun encryptRestrictedFieldBase64(visibilityIndex: Int, authorizedKeyHex: String, plaintext: String): String {
+        val cls = ffiClass
+        if (cls != null) {
+            val res = runCatching {
+                cls.getMethod(
+                    "encryptRestrictedFieldBase64",
+                    Int::class.javaPrimitiveType,
+                    String::class.java,
+                    String::class.java,
+                ).invoke(null, visibilityIndex, authorizedKeyHex, plaintext) as? String
+            }.getOrNull()
+            if (!res.isNullOrBlank()) return res
+        }
+        return if (visibilityIndex == 0) {
+            Base64.getEncoder().encodeToString(plaintext.toByteArray(Charsets.UTF_8))
+        } else {
+            encryptBoxBase64(authorizedKeyHex, plaintext, "vis:$visibilityIndex")
+        }
+    }
+
+    fun decryptRestrictedFieldBase64(visibilityIndex: Int, authorizedKeyHex: String, ciphertextB64: String): String {
+        val cls = ffiClass
+        if (cls != null) {
+            val res = runCatching {
+                cls.getMethod(
+                    "decryptRestrictedFieldBase64",
+                    Int::class.javaPrimitiveType,
+                    String::class.java,
+                    String::class.java,
+                ).invoke(null, visibilityIndex, authorizedKeyHex, ciphertextB64) as? String
+            }.getOrNull()
+            if (!res.isNullOrBlank()) return res
+        }
+        return if (visibilityIndex == 0) {
+            runCatching { String(Base64.getDecoder().decode(ciphertextB64), Charsets.UTF_8) }.getOrDefault("")
+        } else {
+            decryptBoxBase64(authorizedKeyHex, ciphertextB64, "vis:$visibilityIndex")
+        }
+    }
+
+    fun encodeSignedCborRecordBase64(
+        seedHex: String,
+        kindIndex: Int,
+        lamportTs: Long,
+        createdEpochSec: Long,
+        ttlSec: Long,
+        payloadUtf8: String,
+        powBits: Int = 4,
+        compressPublic: Boolean = false,
+    ): String {
+        val cls = ffiClass ?: return ""
+        return runCatching {
+            cls.getMethod(
+                "encodeSignedCborRecordBase64",
+                String::class.java,
+                Int::class.javaPrimitiveType,
+                Long::class.javaPrimitiveType,
+                Long::class.javaPrimitiveType,
+                Long::class.javaPrimitiveType,
+                String::class.java,
+                Int::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType,
+            ).invoke(null, seedHex, kindIndex, lamportTs, createdEpochSec, ttlSec, payloadUtf8, powBits, compressPublic) as? String ?: ""
+        }.getOrDefault("")
+    }
+
+    fun verifySignedCborRecordBase64(
+        encodedB64: String,
+        minPowBits: Int = 4,
+        nowEpochSec: Long = System.currentTimeMillis() / 1000L,
+        decompressPublic: Boolean = false,
+    ): String {
+        val cls = ffiClass ?: return ""
+        return runCatching {
+            cls.getMethod(
+                "verifySignedCborRecordBase64",
+                String::class.java,
+                Int::class.javaPrimitiveType,
+                Long::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType,
+            ).invoke(null, encodedB64, minPowBits, nowEpochSec, decompressPublic) as? String ?: ""
+        }.getOrDefault("")
+    }
+
+    fun negentropyInitiateHex(itemsJson: String): String {
+        val cls = ffiClass ?: return ""
+        return runCatching {
+            cls.getMethod("negentropyInitiateHex", String::class.java)
+                .invoke(null, itemsJson) as? String ?: ""
+        }.getOrDefault("")
+    }
+
+    fun negentropyRespondHex(itemsJson: String, queryHex: String): String {
+        val cls = ffiClass ?: return ""
+        return runCatching {
+            cls.getMethod("negentropyRespondHex", String::class.java, String::class.java)
+                .invoke(null, itemsJson, queryHex) as? String ?: ""
+        }.getOrDefault("")
+    }
+
+    fun negentropyReconcileIdsJson(itemsJson: String, replyHex: String): String {
+        val cls = ffiClass ?: return """{"have":[],"need":[]}"""
+        return runCatching {
+            cls.getMethod("negentropyReconcileIdsJson", String::class.java, String::class.java)
+                .invoke(null, itemsJson, replyHex) as? String ?: """{"have":[],"need":[]}"""
+        }.getOrDefault("""{"have":[],"need":[]}""")
+    }
+
+    fun poolSyncInstancesJson(instancesJson: String): Int {
+        val cls = ffiClass ?: return 0
+        return runCatching {
+            (cls.getMethod("poolSyncInstancesJson", String::class.java).invoke(null, instancesJson) as Number).toInt()
+        }.getOrDefault(0)
+    }
+
+    fun poolRecordOutcome(id: String, ok: Boolean, latencyMs: Int, bytes: Long, nowSec: Long) {
+        val cls = ffiClass ?: return
+        runCatching {
+            cls.getMethod(
+                "poolRecordOutcome",
+                String::class.java,
+                Boolean::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Long::class.javaPrimitiveType,
+                Long::class.javaPrimitiveType,
+            ).invoke(null, id, ok, latencyMs, bytes, nowSec)
+        }
+    }
+
+    fun poolPickSubsetJson(kind: String, count: Int): String {
+        val cls = ffiClass ?: return "[]"
+        return runCatching {
+            cls.getMethod("poolPickSubsetJson", String::class.java, Int::class.javaPrimitiveType)
+                .invoke(null, kind, count) as? String ?: "[]"
+        }.getOrDefault("[]")
+    }
+
+    fun poolPruneDead(maxFailures: Int = 5): Int {
+        val cls = ffiClass ?: return 0
+        return runCatching {
+            (cls.getMethod("poolPruneDead", Int::class.javaPrimitiveType).invoke(null, maxFailures) as Number).toInt()
+        }.getOrDefault(0)
     }
 
     private fun hexToBytes(hex: String): ByteArray? {

@@ -15,6 +15,8 @@
 | JNA (`net.java.dev.jna:jna`) | `5.19.1` | Apache-2.0 OR LGPL-2.1-or-later |
 | ZXing Core (`com.google.zxing:core`) | `3.6.0` | Apache-2.0 |
 | UnifiedPush Connector | `3.3.6` | Apache-2.0 |
+| OkHttp (`com.squareup.okhttp3:okhttp`) | `5.5.1` | Apache-2.0 |
+| CameraX (`androidx.camera:camera-*`) | `1.7.0` | Apache-2.0 |
 | Bricolage Grotesque & Source Sans 3 (bundled fonts) | google/fonts main | OFL-1.1 |
 | JUnit / Turbine / Roborazzi / Robolectric (test only) | `4.13.2` / `1.2.1` / `1.79.0` / `4.18.1` | EPL-1.0 / Apache-2.0 / MIT |
 
@@ -39,5 +41,6 @@
 | `rustls` / `tokio-rustls` / `webpki-roots` | `0.23.49` / `0.26.6` / `1.0.12` | Apache-2.0 OR ISC OR MIT |
 | `mdns-sd` / `igd-next` | `0.23.1` / `0.18.0` | Apache-2.0 OR MIT / MIT |
 | `rusqlite` | `0.34.0` | MIT |
+| `k256` / `base32` / `qrcode` | `0.13.4` / `0.5.1` / `0.14.1` | Apache-2.0 OR MIT / MIT OR Apache-2.0 / MIT OR Apache-2.0 |
 | `clap` / `tracing` / `thiserror` / `anyhow` | `4.6.10` / `0.1.45` / `2.0.24` / `1.0.105` | MIT OR Apache-2.0 |
 | `criterion` (bench only) | `0.5.1` | Apache-2.0 OR MIT |

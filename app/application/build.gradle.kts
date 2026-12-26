@@ -24,13 +24,13 @@ android {
         applicationId = "com.whinechat.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         if (!isReleaseAbiMode) {
             ndk {
-                abiFilters += listOf("arm64-v8a")
+                abiFilters += listOf(if (abiMode == "x86_64") "x86_64" else "arm64-v8a")
             }
         }
     }

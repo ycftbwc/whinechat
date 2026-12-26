@@ -1,4 +1,5 @@
 use criterion::{criterion_group, criterion_main, Criterion};
+use sha2::{Digest, Sha256};
 use std::hint::black_box;
 use whinechat_crypto::{aead_encrypt, blake3_hash, AeadChoice};
 
@@ -36,6 +37,11 @@ fn bench_crypto(c: &mut Criterion) {
     c.bench_function("blake3_16k", |b| {
         let big = vec![0x7au8; 16384];
         b.iter(|| blake3_hash(black_box(&big)))
+    });
+
+    c.bench_function("sha256_16k", |b| {
+        let big = vec![0x7au8; 16384];
+        b.iter(|| Sha256::digest(black_box(&big)))
     });
 }
 

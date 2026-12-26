@@ -531,6 +531,413 @@ pub fn try_upnp_unmap_blocking(local_port: i32) -> bool {
     rt.block_on(whinechat_node_core::try_upnp_unmap(port)).is_ok()
 }
 
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct CoreSealedEnvelope {
+    pub sender_pubkey_hex: String,
+    pub ratchet_msg_json: String,
+}
+
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct CoreErasureBundle {
+    pub shard_len: i32,
+    pub original_len: i32,
+    pub shards_json: String,
+}
+
+fn instance_pool() -> &'static parking_lot::Mutex<whinechat_transport::InstancePool> {
+    static POOL: std::sync::OnceLock<parking_lot::Mutex<whinechat_transport::InstancePool>> =
+        std::sync::OnceLock::new();
+    POOL.get_or_init(|| parking_lot::Mutex::new(whinechat_transport::InstancePool::default()))
+}
+
+#[uniffi::export]
+pub fn ratchet_init_bob_from_seed_json(my_seed_hex: String, shared_secret_hex: String) -> String {
+    let mut seed = [0u8; 32];
+    let mut shared = [0u8; 32];
+    if hex::decode_to_slice(my_seed_hex.trim(), &mut seed).is_err()
+        || hex::decode_to_slice(shared_secret_hex.trim(), &mut shared).is_err()
+    {
+        return String::new();
+    }
+    let Ok(kp) = whinechat_crypto::IdentityKeypair::from_seed_bytes(&seed) else {
+        return String::new();
+    };
+    let mat = kp.export_secret_material();
+    let mut x_sec = [0u8; 32];
+    x_sec.copy_from_slice(&mat[32..64]);
+    whinechat_chat::DoubleRatchetSession::init_bob(shared, x_sec)
+        .to_json()
+        .unwrap_or_default()
+}
+
+#[uniffi::export]
+pub fn seal_sender_envelope_base64(
+    recipient_mailbox_key_hex: String,
+    sender_pubkey_hex: String,
+    ratchet_msg_json: String,
+) -> String {
+    let mut mbx = [0u8; 32];
+    let mut sender = [0u8; 32];
+    if hex::decode_to_slice(recipient_mailbox_key_hex.trim(), &mut mbx).is_err()
+        || hex::decode_to_slice(sender_pubkey_hex.trim(), &mut sender).is_err()
+    {
+        return String::new();
+    }
+    let Ok(inner) = serde_json::from_str::<whinechat_chat::RatchetMessage>(&ratchet_msg_json) else {
+        return String::new();
+    };
+    whinechat_chat::seal_sender_envelope(&mbx, &sender, &inner)
+        .map(|b| base64::engine::general_purpose::STANDARD.encode(b))
+        .unwrap_or_default()
+}
+
+#[uniffi::export]
+pub fn open_sender_envelope_base64(
+    recipient_mailbox_key_hex: String,
+    sealed_b64: String,
+) -> CoreSealedEnvelope {
+    let empty = CoreSealedEnvelope {
+        sender_pubkey_hex: String::new(),
+        ratchet_msg_json: String::new(),
+    };
+    let mut mbx = [0u8; 32];
+    if hex::decode_to_slice(recipient_mailbox_key_hex.trim(), &mut mbx).is_err() {
+        return empty;
+    }
+    let Ok(raw) = base64::engine::general_purpose::STANDARD.decode(sealed_b64.trim()) else {
+        return empty;
+    };
+    let Ok((sender, inner)) = whinechat_chat::open_sender_envelope(&mbx, &raw) else {
+        return empty;
+    };
+    CoreSealedEnvelope {
+        sender_pubkey_hex: hex::encode(sender),
+        ratchet_msg_json: serde_json::to_string(&inner).unwrap_or_default(),
+    }
+}
+
+#[uniffi::export]
+pub fn derive_private_mailbox_topic_hex(shared_secret_hex: String, epoch_hour: i64) -> String {
+    let mut secret = [0u8; 32];
+    if hex::decode_to_slice(shared_secret_hex.trim(), &mut secret).is_err() {
+        return String::new();
+    }
+    whinechat_protocol::derive_private_mailbox_topic(&secret, epoch_hour.max(0) as u64)
+        .map(hex::encode)
+        .unwrap_or_default()
+}
+
+#[uniffi::export]
+pub fn erasure_encode_base64(
+    payload_b64: String,
+    data_shards: i32,
+    recovery_shards: i32,
+) -> CoreErasureBundle {
+    let empty = CoreErasureBundle {
+        shard_len: 0,
+        original_len: 0,
+        shards_json: "[]".to_string(),
+    };
+    let Ok(payload) = base64::engine::general_purpose::STANDARD.decode(payload_b64.trim()) else {
+        return empty;
+    };
+    let Ok(set) = whinechat_chat::encode_shards(
+        &payload,
+        data_shards.clamp(1, 16) as usize,
+        recovery_shards.clamp(1, 16) as usize,
+    ) else {
+        return empty;
+    };
+    let items: Vec<serde_json::Value> = set
+        .shards
+        .into_iter()
+        .map(|(idx, is_rec, bytes)| {
+            serde_json::json!({
+                "idx": idx,
+                "rec": is_rec,
+                "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+            })
+        })
+        .collect();
+    CoreErasureBundle {
+        shard_len: set.shard_len as i32,
+        original_len: set.original_len as i32,
+        shards_json: serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string()),
+    }
+}
+
+#[uniffi::export]
+pub fn erasure_decode_base64(
+    data_shards: i32,
+    recovery_shards: i32,
+    shard_len: i32,
+    original_len: i32,
+    shards_json: String,
+) -> String {
+    let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(&shards_json) else {
+        return String::new();
+    };
+    let mut avail = Vec::new();
+    for item in items {
+        let Some(idx) = item.get("idx").and_then(|v| v.as_u64()) else {
+            continue;
+        };
+        let is_rec = item.get("rec").and_then(|v| v.as_bool()).unwrap_or(false);
+        let Some(b64) = item.get("data").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) {
+            avail.push((idx as usize, is_rec, bytes));
+        }
+    }
+    whinechat_chat::decode_shards(
+        data_shards.clamp(1, 16) as usize,
+        recovery_shards.clamp(1, 16) as usize,
+        shard_len.max(2) as usize,
+        original_len.max(0) as usize,
+        &avail,
+    )
+    .map(|b| base64::engine::general_purpose::STANDARD.encode(b))
+    .unwrap_or_default()
+}
+
+fn vis_from_index(idx: i32) -> whinechat_protocol::Visibility {
+    match idx {
+        0 => whinechat_protocol::Visibility::Public,
+        1 => whinechat_protocol::Visibility::NearbyOnly,
+        2 => whinechat_protocol::Visibility::FriendsOnly,
+        _ => whinechat_protocol::Visibility::Private,
+    }
+}
+
+#[uniffi::export]
+pub fn encrypt_restricted_field_base64(
+    visibility_index: i32,
+    authorized_key_hex: String,
+    plaintext: String,
+) -> String {
+    let mut key = [0u8; 32];
+    if hex::decode_to_slice(authorized_key_hex.trim(), &mut key).is_err() {
+        return String::new();
+    }
+    whinechat_protocol::encrypt_restricted_field(
+        vis_from_index(visibility_index),
+        &key,
+        plaintext.as_bytes(),
+    )
+    .ok()
+    .flatten()
+    .map(|b| base64::engine::general_purpose::STANDARD.encode(b))
+    .unwrap_or_default()
+}
+
+#[uniffi::export]
+pub fn decrypt_restricted_field_base64(
+    visibility_index: i32,
+    authorized_key_hex: String,
+    ciphertext_b64: String,
+) -> String {
+    let mut key = [0u8; 32];
+    if hex::decode_to_slice(authorized_key_hex.trim(), &mut key).is_err() {
+        return String::new();
+    }
+    let Ok(ct) = base64::engine::general_purpose::STANDARD.decode(ciphertext_b64.trim()) else {
+        return String::new();
+    };
+    whinechat_protocol::decrypt_restricted_field(vis_from_index(visibility_index), &key, &ct)
+        .ok()
+        .and_then(|b| String::from_utf8(b).ok())
+        .unwrap_or_default()
+}
+
+fn kind_from_index(idx: i32) -> whinechat_protocol::RecordKind {
+    match idx {
+        0 => whinechat_protocol::RecordKind::Profile,
+        1 => whinechat_protocol::RecordKind::TagSet,
+        2 => whinechat_protocol::RecordKind::DeviceRevocation,
+        3 => whinechat_protocol::RecordKind::CooccurrenceStats,
+        4 => whinechat_protocol::RecordKind::InstanceList,
+        5 => whinechat_protocol::RecordKind::UpdateManifest,
+        _ => whinechat_protocol::RecordKind::NodeAnnouncement,
+    }
+}
+
+#[uniffi::export]
+pub fn encode_signed_cbor_record_base64(
+    seed_hex: String,
+    kind_index: i32,
+    lamport_ts: i64,
+    created_epoch_sec: i64,
+    ttl_sec: i64,
+    payload_utf8: String,
+    pow_bits: i32,
+    compress_public: bool,
+) -> String {
+    let mut seed = [0u8; 32];
+    if hex::decode_to_slice(seed_hex.trim(), &mut seed).is_err() {
+        return String::new();
+    }
+    let Ok(kp) = whinechat_crypto::IdentityKeypair::from_seed_bytes(&seed) else {
+        return String::new();
+    };
+    let payload_bytes = if compress_public {
+        whinechat_protocol::compress_public_record(payload_utf8.as_bytes()).unwrap_or_default()
+    } else {
+        payload_utf8.into_bytes()
+    };
+    let rec = whinechat_protocol::SignedRecord::sign_new(
+        &kp,
+        kind_from_index(kind_index),
+        lamport_ts.max(0) as u64,
+        created_epoch_sec.max(0) as u64,
+        ttl_sec.max(0) as u64,
+        payload_bytes,
+        pow_bits.clamp(0, 16) as u8,
+    );
+    whinechat_protocol::encode_cbor(&rec)
+        .map(|b| base64::engine::general_purpose::STANDARD.encode(b))
+        .unwrap_or_default()
+}
+
+#[uniffi::export]
+pub fn verify_signed_cbor_record_base64(
+    encoded_b64: String,
+    min_pow_bits: i32,
+    now_epoch_sec: i64,
+    decompress_public: bool,
+) -> String {
+    let Ok(raw) = base64::engine::general_purpose::STANDARD.decode(encoded_b64.trim()) else {
+        return String::new();
+    };
+    let Ok(rec) = whinechat_protocol::decode_cbor::<whinechat_protocol::SignedRecord>(&raw) else {
+        return String::new();
+    };
+    if rec.verify(min_pow_bits.clamp(0, 16) as u8, now_epoch_sec.max(0) as u64).is_err() {
+        return String::new();
+    }
+    let body = if decompress_public {
+        whinechat_protocol::decompress_public_record(&rec.payload).unwrap_or_default()
+    } else {
+        rec.payload
+    };
+    String::from_utf8(body).unwrap_or_default()
+}
+
+fn parse_negentropy_items(items_json: &str) -> Vec<(u64, [u8; 32])> {
+    let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(items_json) else {
+        return vec![];
+    };
+    let mut out = Vec::new();
+    for item in arr {
+        let ts = item.get("ts").and_then(|v| v.as_u64()).unwrap_or(0);
+        let Some(id_hex) = item.get("id").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let mut id = [0u8; 32];
+        if hex::decode_to_slice(id_hex.trim(), &mut id).is_ok() {
+            out.push((ts, id));
+        }
+    }
+    out
+}
+
+#[uniffi::export]
+pub fn negentropy_initiate_hex(items_json: String) -> String {
+    let items = parse_negentropy_items(&items_json);
+    whinechat_protocol::negentropy_initiate(&items)
+        .map(hex::encode)
+        .unwrap_or_default()
+}
+
+#[uniffi::export]
+pub fn negentropy_respond_hex(items_json: String, query_hex: String) -> String {
+    let items = parse_negentropy_items(&items_json);
+    let Ok(query) = hex::decode(query_hex.trim()) else {
+        return String::new();
+    };
+    whinechat_protocol::negentropy_respond(&items, &query)
+        .map(hex::encode)
+        .unwrap_or_default()
+}
+
+#[uniffi::export]
+pub fn negentropy_reconcile_ids_json(items_json: String, reply_hex: String) -> String {
+    let items = parse_negentropy_items(&items_json);
+    let Ok(reply) = hex::decode(reply_hex.trim()) else {
+        return r#"{"have":[],"need":[]}"#.to_string();
+    };
+    let Ok((have, need)) = whinechat_protocol::negentropy_finish_initiator(&items, &reply) else {
+        return r#"{"have":[],"need":[]}"#.to_string();
+    };
+    let have_hex: Vec<String> = have.into_iter().map(hex::encode).collect();
+    let need_hex: Vec<String> = need.into_iter().map(hex::encode).collect();
+    serde_json::json!({ "have": have_hex, "need": need_hex }).to_string()
+}
+
+#[uniffi::export]
+pub fn pool_sync_instances_json(instances_json: String) -> i32 {
+    let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(&instances_json) else {
+        return 0;
+    };
+    let mut pool = instance_pool().lock();
+    for item in arr {
+        let Some(id) = item.get("id").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(kind) = item.get("kind").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(address) = item.get("address").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let operator = item.get("operator").and_then(|v| v.as_str()).unwrap_or("community");
+        let country = item.get("country").and_then(|v| v.as_str()).unwrap_or("GLOBAL");
+        let mut entry = whinechat_transport::PublicInstance::new(id, kind, address, operator, country);
+        entry.enabled = item.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+        entry.user_added = item.get("userAdded").and_then(|v| v.as_bool()).unwrap_or(false);
+        pool.add_or_learn(entry);
+    }
+    pool.len() as i32
+}
+
+#[uniffi::export]
+pub fn pool_record_outcome(id: String, ok: bool, latency_ms: i32, bytes: i64, now_sec: i64) {
+    let mut pool = instance_pool().lock();
+    pool.record_outcome(
+        &id,
+        ok,
+        latency_ms.max(0) as u32,
+        bytes.max(0) as u64,
+        now_sec.max(0) as u64,
+    );
+}
+
+#[uniffi::export]
+pub fn pool_pick_subset_json(kind: String, count: i32) -> String {
+    let pool = instance_pool().lock();
+    let picks = pool.pick_subset(&kind, count.clamp(0, 32) as usize);
+    let out: Vec<serde_json::Value> = picks
+        .into_iter()
+        .map(|p| {
+            serde_json::json!({
+                "id": p.id,
+                "kind": p.kind,
+                "address": p.address,
+                "operator": p.operator,
+                "score": p.success_ema,
+                "latencyMs": p.avg_latency_ms as i32,
+            })
+        })
+        .collect();
+    serde_json::to_string(&out).unwrap_or_else(|_| "[]".to_string())
+}
+
+#[uniffi::export]
+pub fn pool_prune_dead(max_failures: i32) -> i32 {
+    let mut pool = instance_pool().lock();
+    pool.prune_dead(max_failures.max(1) as u32) as i32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -641,5 +1048,62 @@ mod tests {
 
         let tones = encode_fsk_tones(hex::encode([0x1Au8, 0xF0u8]), 1800, 120);
         assert_eq!(tones, vec![1920, 3000, 3600, 1800]);
+    }
+
+    #[test]
+    fn v040_sealed_sender_erasure_cbor_negentropy_and_pool_work() {
+        let alice = derive_identity_from_seed(hex::encode([0x11u8; 32]));
+        let bob = derive_identity_from_seed(hex::encode([0x22u8; 32]));
+        let shared = derive_shared_secret_hex(alice.seed_hex.clone(), bob.x25519_pubkey_hex.clone());
+        let alice_s = ratchet_init_alice_json(shared.clone(), bob.x25519_pubkey_hex.clone());
+        let bob_s = ratchet_init_bob_from_seed_json(bob.seed_hex.clone(), shared.clone());
+        assert!(!alice_s.is_empty() && !bob_s.is_empty());
+
+        let enc = ratchet_encrypt_json(alice_s, "sealed-hello".into(), "dm-v04".into());
+        let mbx_topic = derive_private_mailbox_topic_hex(shared.clone(), 480_000);
+        assert_eq!(mbx_topic.len(), 64);
+
+        let sealed = seal_sender_envelope_base64(
+            mbx_topic.clone(),
+            alice.ed25519_pubkey_hex.clone(),
+            enc.payload_json.clone(),
+        );
+        let opened = open_sender_envelope_base64(mbx_topic, sealed);
+        assert_eq!(opened.sender_pubkey_hex, alice.ed25519_pubkey_hex);
+        let dec = ratchet_decrypt_json(bob_s, opened.ratchet_msg_json, "dm-v04".into());
+        assert_eq!(dec.plaintext, "sealed-hello");
+
+        let payload_b64 = base64::engine::general_purpose::STANDARD.encode(b"erasure-coded-ffi-payload-123456");
+        let bundle = erasure_encode_base64(payload_b64.clone(), 3, 2);
+        assert_eq!(erasure_decode_base64(3, 2, bundle.shard_len, bundle.original_len, bundle.shards_json), payload_b64);
+
+        let vis_enc = encrypt_restricted_field_base64(2, shared.clone(), "friends-only-tag".into());
+        assert_eq!(decrypt_restricted_field_base64(2, shared, vis_enc), "friends-only-tag");
+
+        let cbor = encode_signed_cbor_record_base64(alice.seed_hex, 0, 1, 1000, 3600, "public profile".into(), 4, true);
+        assert_eq!(verify_signed_cbor_record_base64(cbor, 4, 1500, true), "public profile");
+
+        let id1 = hex::encode([0x10u8; 32]);
+        let id2 = hex::encode([0x20u8; 32]);
+        let id3 = hex::encode([0x30u8; 32]);
+        let a_json = serde_json::json!([{"ts":1,"id":id1},{"ts":2,"id":id2}]).to_string();
+        let b_json = serde_json::json!([{"ts":1,"id":id1},{"ts":3,"id":id3}]).to_string();
+        let init_q = negentropy_initiate_hex(a_json.clone());
+        let resp_q = negentropy_respond_hex(b_json, init_q);
+        let diff: serde_json::Value = serde_json::from_str(&negentropy_reconcile_ids_json(a_json, resp_q)).unwrap();
+        assert_eq!(diff["have"][0].as_str().unwrap(), id2);
+        assert_eq!(diff["need"][0].as_str().unwrap(), id3);
+
+        let count = pool_sync_instances_json(
+            serde_json::json!([
+                {"id":"r1","kind":"nostr","address":"wss://r1.example","operator":"op1","enabled":true},
+                {"id":"r2","kind":"nostr","address":"wss://r2.example","operator":"op2","enabled":true}
+            ])
+            .to_string(),
+        );
+        assert!(count >= 2);
+        pool_record_outcome("r1".into(), true, 40, 200, 1000);
+        let picks: serde_json::Value = serde_json::from_str(&pool_pick_subset_json("nostr".into(), 2)).unwrap();
+        assert!(picks.as_array().unwrap().len() >= 1);
     }
 }

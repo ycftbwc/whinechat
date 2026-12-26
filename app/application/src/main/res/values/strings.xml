@@ -61,4 +61,17 @@
     <string name="settings_share_apk">Share this app</string>
     <string name="settings_data_caps">Data caps and limits</string>
     <string name="settings_about">About and privacy limits</string>
+
+    <string name="me_now_playing_title">Read now playing (on-device)</string>
+    <string name="me_now_playing_subtitle">Uses Android media access to fill your live status automatically. Never sent unless you save it.</string>
+    <string name="me_related_from_peers">Related from peers</string>
+    <string name="chats_offline_tools">Offline tools (Bundle, Animated QR, Audio)</string>
+    <string name="chats_rotate_group_key">Rotate group key (rekey)</string>
+    <string name="network_active_connections">Active connections</string>
+    <string name="network_protocols_note">Protocols: TCP/LAN, mDNS, BLE GATT, Wi-Fi Aware/Direct, Nostr WSS, ntfy HTTPS, MQTT TLS 8883, Mainline DHT, BT Trackers, Yggdrasil, I2P SAM, LoRa USB, STUN/AutoNAT, DoH, Tor SOCKS5.</string>
+    <string name="node_reach_public">Accepts incoming links directly</string>
+    <string name="node_reach_home">Needs router port forwarding or UPnP</string>
+    <string name="node_reach_helper">Behind carrier or strict firewall (helper mode)</string>
+    <string name="common_loading">Loading local data…</string>
+    <string name="common_retry">Try again</string>
 </resources>

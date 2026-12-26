@@ -7,7 +7,6 @@ license.workspace = true
 [dependencies]
 whinechat-crypto.workspace = true
 whinechat-protocol.workspace = true
-whinechat-mesh.workspace = true
 reed-solomon-simd.workspace = true
 rusqlite.workspace = true
 serde.workspace = true

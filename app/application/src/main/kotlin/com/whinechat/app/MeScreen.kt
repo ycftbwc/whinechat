@@ -3,6 +3,9 @@ package com.whinechat.app
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.provider.Settings
+import androidx.core.app.NotificationManagerCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -73,6 +76,10 @@ fun MeScreen(
     modifier: Modifier = Modifier,
     onCycleAvatarSeed: () -> Unit = {},
     myInviteLink: String = "",
+    relatedTags: List<String> = emptyList(),
+    nowPlayingEnabled: Boolean = false,
+    onToggleNowPlaying: (Boolean) -> Unit = {},
+    nowPlayingTrack: String = "",
 ) {
     val context = LocalContext.current
     var statusDraft by remember(profile?.liveStatus?.text) { mutableStateOf(profile?.liveStatus?.text.orEmpty()) }
@@ -248,6 +255,25 @@ fun MeScreen(
                     }
                 }
             }
+            if (relatedTags.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.me_related_from_peers),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
+                    verticalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
+                ) {
+                    relatedTags.forEach { suggested ->
+                        TagPill(
+                            label = suggested,
+                            leadingIcon = ConstellationIcons.Add,
+                            onClick = { onAddTag(suggested) },
+                        )
+                    }
+                }
+            }
         }
 
         // Combined status & coarse area card
@@ -284,6 +310,55 @@ fun MeScreen(
                 modifier = Modifier.heightIn(min = ConstellationSpacing.MinTouchTarget),
             ) {
                 Text("Save status")
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.me_now_playing_title), style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        stringResource(R.string.me_now_playing_subtitle),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = nowPlayingEnabled,
+                    onCheckedChange = { enabled ->
+                        onToggleNowPlaying(enabled)
+                        if (enabled) {
+                            val listeners = NotificationManagerCompat.getEnabledListenerPackages(context)
+                            if (!listeners.contains(context.packageName)) {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    },
+                )
+            }
+            if (nowPlayingEnabled && nowPlayingTrack.isNotBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Detected: $nowPlayingTrack",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedButton(onClick = { statusDraft = nowPlayingTrack }) {
+                        Text("Use as status")
+                    }
+                }
             }
 
             FlowRow(
