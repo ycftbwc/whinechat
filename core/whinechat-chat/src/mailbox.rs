@@ -13,6 +13,7 @@ pub struct DeliveryAck {
     pub recipient_pubkey: [u8; 32],
     pub is_read_receipt: bool,
     pub ack_epoch_sec: u64,
+    #[serde(with = "whinechat_crypto::serde_sig64")]
     pub signature: [u8; 64],
 }
 

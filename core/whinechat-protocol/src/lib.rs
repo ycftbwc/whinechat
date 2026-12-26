@@ -58,6 +58,7 @@ pub struct SignedRecord {
     pub ttl_sec: u64,
     pub pow_nonce: u64,
     pub payload: Vec<u8>,
+    #[serde(with = "whinechat_crypto::serde_sig64")]
     pub signature: [u8; 64],
 }
 
@@ -247,6 +248,7 @@ pub struct DeviceRevocation {
     pub reason: String,
     pub epoch_sec: u64,
     pub owner_pubkey: [u8; 32],
+    #[serde(with = "whinechat_crypto::serde_sig64")]
     pub signature: [u8; 64],
 }
 
@@ -290,6 +292,7 @@ pub struct ContactCard {
     pub display_name: String,
     pub reachability_hints: Vec<String>,
     pub epoch_sec: u64,
+    #[serde(with = "whinechat_crypto::serde_sig64")]
     pub signature: [u8; 64],
 }
 
@@ -415,6 +418,7 @@ pub struct SignedInstanceBundle {
     pub epoch_sec: u64,
     pub payload_json: String,
     pub signer_pubkey: [u8; 32],
+    #[serde(with = "whinechat_crypto::serde_sig64")]
     pub signature: [u8; 64],
 }
 
@@ -442,6 +446,7 @@ pub struct UpdateManifest {
     pub magnet_or_cid: String,
     pub released_epoch_sec: u64,
     pub signer_pubkey: [u8; 32],
+    #[serde(with = "whinechat_crypto::serde_sig64")]
     pub signature: [u8; 64],
 }
 

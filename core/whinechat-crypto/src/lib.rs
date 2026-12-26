@@ -38,6 +38,31 @@ pub const CIPHER_CHACHA20_POLY1305: u8 = 0x02;
 
 pub const PAD_BUCKETS: [usize; 4] = [256, 1024, 4096, 16384];
 
+/// Serde helper for 64-byte Ed25519 signatures (serde only derives arrays up to 32).
+pub mod serde_sig64 {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S>(sig: &[u8; 64], s: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        s.serialize_bytes(sig)
+    }
+
+    pub fn deserialize<'de, D>(d: D) -> Result<[u8; 64], D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let bytes: Vec<u8> = Vec::deserialize(d)?;
+        if bytes.len() != 64 {
+            return Err(serde::de::Error::invalid_length(bytes.len(), &"64 bytes"));
+        }
+        let mut out = [0u8; 64];
+        out.copy_from_slice(&bytes);
+        Ok(out)
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum CryptoError {
     #[error("aead encryption failed")]

@@ -20,8 +20,10 @@ SOURCES = {
     "nostr_api": "https://nostr-relays.com/download?set=directory&format=txt&status=online",
     "ygg_us": "https://raw.githubusercontent.com/yggdrasil-network/public-peers/master/north-america/united-states.md",
     "ygg_de": "https://raw.githubusercontent.com/yggdrasil-network/public-peers/master/europe/germany.md",
-    "kubo_fallbacks": "https://raw.githubusercontent.com/ipfs/kubo/master/boxo/autoconf/fallbacks.go",
+    "kubo_autoconf": "https://conf.ipfs-mainnet.org/autoconf.json",
+    "boxo_fallbacks": "https://raw.githubusercontent.com/ipfs/boxo/main/autoconf/fallbacks.go",
     "tor_pt": "https://gitlab.torproject.org/tpo/applications/tor-browser-build/-/raw/main/projects/tor-expert-bundle/pt_config.json",
+    "tor_pt_mirror": "https://raw.githubusercontent.com/center2055/OnionHop/master/OnionHop/tor/pluggable_transports/pt_config.json",
     "i2pd_cfg": "https://raw.githubusercontent.com/PurpleI2P/i2pd/openssl/libi2pd/Config.cpp",
     "ntfy_docs": "https://docs.ntfy.sh/integrations/",
 }
@@ -138,15 +140,20 @@ def main() -> int:
         print("Nostr fetch failed:", e, file=sys.stderr)
         counts["nostr"] = 0
 
-    # 5. libp2p / IPFS Kubo fallbacks.
+    # 5. libp2p / IPFS official autoconf + boxo fallbacks.
     try:
-        go_src = fetch_text(SOURCES["kubo_fallbacks"])
-        maddrs = re.findall(r'"(/dnsaddr/[^"]+)"', go_src)
-        for idx, m in enumerate(sorted(set(maddrs))):
+        maddrs = set()
+        for src_key in ("kubo_autoconf", "boxo_fallbacks"):
+            try:
+                body = fetch_text(SOURCES[src_key])
+                maddrs.update(re.findall(r'/dnsaddr/[^"\'\s]+', body))
+            except Exception as inner:
+                print(f"IPFS {src_key} note:", inner, file=sys.stderr)
+        for idx, m in enumerate(sorted(maddrs)):
             entries.append({"id": f"libp2p:{idx}", "kind": "libp2p", "address": m, "operator": "ipfs/libp2p", "country": "GLOBAL"})
-        counts["libp2p"] = len(set(maddrs))
+        counts["libp2p"] = len(maddrs)
     except Exception as e:
-        print("Kubo fetch failed:", e, file=sys.stderr)
+        print("IPFS fetch failed:", e, file=sys.stderr)
         counts["libp2p"] = 0
 
     # 6. Yggdrasil peers (US + DE sample).
@@ -203,19 +210,21 @@ def main() -> int:
         entries.append({"id": f"ntfy:{host}", "kind": "ntfy", "address": u, "operator": host, "country": "GLOBAL"})
     counts["ntfy"] = len(live_ntfy)
 
-    # 9. Tor default built-in bridge lines from Tor Project pt_config.json.
-    try:
-        pt = json.loads(fetch_text(SOURCES["tor_pt"]))
-        bridges = pt.get("bridges", {})
-        tor_count = 0
-        for kind, lines in bridges.items():
-            for idx, line in enumerate(lines[:10]):
-                entries.append({"id": f"tor:{kind}:{idx}", "kind": f"tor_{kind}", "address": line, "operator": "tor-project", "country": "GLOBAL"})
-                tor_count += 1
-        counts["tor_bridges"] = tor_count
-    except Exception as e:
-        print("Tor pt_config fetch failed:", e, file=sys.stderr)
-        counts["tor_bridges"] = 0
+    # 9. Tor default built-in bridge lines from Tor Project pt_config.json (or mirror when GitLab 403s).
+    tor_count = 0
+    for src_key in ("tor_pt", "tor_pt_mirror"):
+        try:
+            pt = json.loads(fetch_text(SOURCES[src_key]))
+            bridges = pt.get("bridges", {})
+            for kind, lines in bridges.items():
+                for idx, line in enumerate(lines[:10]):
+                    entries.append({"id": f"tor:{kind}:{idx}", "kind": f"tor_{kind}", "address": line, "operator": f"tor-{src_key}", "country": "GLOBAL"})
+                    tor_count += 1
+            if tor_count > 0:
+                break
+        except Exception as e:
+            print(f"Tor {src_key} note:", e, file=sys.stderr)
+    counts["tor_bridges"] = tor_count
 
     # 10. I2P reseed HTTPS endpoints from PurpleI2P/i2pd Config.cpp.
     try:
