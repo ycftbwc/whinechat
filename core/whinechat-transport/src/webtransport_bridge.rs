@@ -3,7 +3,7 @@
 
 use crate::ensure_rustls_ring_provider;
 use std::sync::Arc;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::task::JoinHandle;
 use wtransport::{ClientConfig, Endpoint, Identity, ServerConfig};
 

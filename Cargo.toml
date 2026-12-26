@@ -81,7 +81,9 @@ tor-rtcompat = { version = "0.49.0", default-features = false, features = ["toki
 str0m = { version = "0.26.0", default-features = false, features = ["rust-crypto"] }
 wtransport = { version = "0.7.2", default-features = false, features = ["ring", "quinn", "self-signed", "dangerous-configuration"] }
 emissary-core = "0.4.0"
-emissary-util = { version = "0.4.0", default-features = false, features = ["tokio"] }
+tokio-util = { version = "0.7", features = ["compat"] }
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+rand10 = { package = "rand", version = "0.10" }
 toml = "0.8.22"
 clap = { version = "4.6.10", features = ["derive"] }
 uniffi = "0.29.5"

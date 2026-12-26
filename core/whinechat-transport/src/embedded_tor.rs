@@ -92,7 +92,7 @@ pub fn tor_start_embedded(data_dir: &str) -> String {
             .create_unbootstrapped_async()
             .await;
         let client = match client_res {
-            Ok(c) => Arc::new(c),
+            Ok(c) => c,
             Err(e) => {
                 let mut g = st_task.lock();
                 g.status = "error".to_string();
@@ -166,9 +166,13 @@ fn tls_client_config() -> Arc<rustls::ClientConfig> {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     Arc::new(
-        rustls::ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth(),
+        rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .expect("tls versions")
+        .with_root_certificates(roots)
+        .with_no_client_auth(),
     )
 }
 

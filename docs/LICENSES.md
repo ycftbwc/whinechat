@@ -45,7 +45,8 @@
 | `arti-client` / `tor-rtcompat` (embedded Tor) | `0.49.0` | MIT OR Apache-2.0 |
 | `str0m` (embedded WebRTC, `rust-crypto`) | `0.26.0` | MIT OR Apache-2.0 |
 | `wtransport` (WebTransport HTTP/3, `ring`) | `0.7.2` | MIT OR Apache-2.0 |
-| `emissary-core` / `emissary-util` (embedded I2P) | `0.4.0` | MIT |
+| `emissary-core` (embedded I2P) | `0.4.0` | MIT |
+| `tokio-util` / `flate2` | `0.7` / `1.1` | MIT / MIT OR Apache-2.0 |
 | `k256` / `base32` / `qrcode` | `0.13.4` / `0.5.1` / `0.14.1` | Apache-2.0 OR MIT / MIT OR Apache-2.0 / MIT OR Apache-2.0 |
 | `clap` / `tracing` / `thiserror` / `anyhow` | `4.6.10` / `0.1.45` / `2.0.24` / `1.0.105` | MIT OR Apache-2.0 |
 | `criterion` (bench only) | `0.5.1` | Apache-2.0 OR MIT |
