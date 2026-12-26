@@ -129,7 +129,7 @@ mod tests {
         let sealed2 = seal_sender_envelope(&mbx_key, &alice_id.ed25519_public(), &m2).unwrap();
 
         // Persist in outbox before handoff (sender can go offline right after).
-        let mut alice_outbox = PersistentOutbox::open_in_memory().unwrap();
+        let alice_outbox = PersistentOutbox::open_in_memory().unwrap();
         let id1 = [10u8; 32];
         alice_outbox
             .enqueue(&OutboxEntry {

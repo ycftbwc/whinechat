@@ -1,3 +1,4 @@
+#![allow(clippy::too_many_arguments)]
 //! UniFFI 0.29.5 facade exposing the shared WhineChat Rust core to Android.
 
 uniffi::setup_scaffolding!();
