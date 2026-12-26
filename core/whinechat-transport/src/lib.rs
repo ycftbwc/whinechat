@@ -55,7 +55,7 @@ mod tests {
         // Port 4001 ^ 0x2112
         pkt.extend_from_slice(&(4001u16 ^ 0x2112).to_be_bytes());
         // IP 203.0.113.5 ^ magic
-        pkt.extend_from_slice(&[203 ^ 0x21, 0 ^ 0x12, 113 ^ 0xA4, 5 ^ 0x42]);
+        pkt.extend_from_slice(&[203 ^ 0x21, 0x12, 113 ^ 0xA4, 5 ^ 0x42]);
         let parsed = parse_stun_xor_mapped_v4(&pkt, &tx).unwrap();
         assert_eq!(parsed.to_string(), "203.0.113.5:4001");
     }
