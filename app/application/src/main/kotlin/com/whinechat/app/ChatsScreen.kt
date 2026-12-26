@@ -190,6 +190,13 @@ fun ConversationScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (!thread.personalMailboxNodeId.isNullOrBlank()) {
+                        Text(
+                            text = "Personal mailbox: ${thread.personalMailboxNodeId}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
         }
