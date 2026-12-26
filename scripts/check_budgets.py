@@ -17,8 +17,8 @@ def check_max(path: pathlib.Path, limit: int, label: str, errors: list[str]) -> 
 def main() -> int:
     errors: list[str] = []
     checked = 0
-    for apk in sorted(pathlib.Path("app/application/build/outputs/apk").rglob("*arm64*release*.apk")):
-        check_max(apk, APK_ARM64_LIMIT, "Android arm64 release APK", errors)
+    for apk in sorted(pathlib.Path("app/application/build/outputs/apk").rglob("*release*.apk")):
+        check_max(apk, APK_ARM64_LIMIT, "Android release APK", errors)
         checked += 1
     for so in sorted(pathlib.Path("app/network/src/main/jniLibs").rglob("libwhinechat_ffi.so")):
         check_max(so, SO_LIMIT, f"Native lib ({so.parent.name})", errors)

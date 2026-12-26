@@ -64,7 +64,7 @@ impl Drop for DoubleRatchetSession {
         if let Some(k) = self.recv_chain_key.as_mut() {
             k.zeroize();
         }
-        for (_, v) in self.skipped.iter_mut() {
+        for v in self.skipped.values_mut() {
             v.zeroize();
         }
     }
