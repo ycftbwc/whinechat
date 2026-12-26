@@ -1,0 +1,218 @@
+package com.whinechat.app
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import com.github.takahirom.roborazzi.captureRoboImage
+import com.whinechat.designsystem.ConstellationTheme
+import com.whinechat.model.ChatThread
+import com.whinechat.model.CoarseLocation
+import com.whinechat.model.DeliveryState
+import com.whinechat.model.IdentityProfile
+import com.whinechat.model.LiveStatus
+import com.whinechat.model.MeshMode
+import com.whinechat.model.NetworkSnapshot
+import com.whinechat.model.NodeTier
+import com.whinechat.model.PassiveSignalItem
+import com.whinechat.model.ReachabilityClass
+import com.whinechat.model.TagCategory
+import com.whinechat.model.TagItem
+import com.whinechat.model.TagSuggestion
+import com.whinechat.model.TransportStatusItem
+import com.whinechat.model.VisibilityLevel
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
+class ScreenshotSuiteTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val sampleProfile = IdentityProfile(
+        publicKeyHex = "a1".repeat(32),
+        x25519PublicKeyHex = "b2".repeat(32),
+        displayName = "Deniz",
+        shortFingerprint = "7F2A",
+        liveStatus = LiveStatus("status", "Listening to jazz vinyl", VisibilityLevel.FRIENDS_ONLY),
+        location = CoarseLocation("Sample City", "sx00", VisibilityLevel.NEARBY_ONLY),
+    )
+
+    private val sampleTags = listOf(
+        TagItem("1", "Coffee", "coffee", TagCategory.HOBBIES, VisibilityLevel.PUBLIC),
+        TagItem("2", "Cycling", "cycling", TagCategory.HOBBIES, VisibilityLevel.NEARBY_ONLY),
+        TagItem("3", "日本語", "日本語", TagCategory.LANGUAGES, VisibilityLevel.PUBLIC, "Japanese"),
+    )
+
+    private val sampleThreads = listOf(
+        ChatThread("r1", "pk1", "Sam#K4P2 (sample)", isPendingRequest = true, requestReason = "You both like Cycling"),
+        ChatThread(
+            id = "t1",
+            peerOrGroupKeyHex = "pk2",
+            title = "Maya#Q9L1 (sample)",
+            lastMessagePreview = "See you Saturday at the cafe",
+            lastMessageState = DeliveryState.STORED_IN_MAILBOX,
+        ),
+    )
+
+    private val sampleNetwork = NetworkSnapshot(
+        plainStatusSentence = "Connected locally and helping 2 nearby phones pass notes.",
+        isOnline = true,
+        meshMode = MeshMode.DEFAULT,
+        nodeTier = NodeTier.HELPER,
+        reachability = ReachabilityClass.PUBLIC_IPV4,
+        nearbyPeers = 2,
+        maxHopsSeen = 2,
+        internetBridgesKnown = 1,
+        messagesCarriedForOthers = 7,
+        recordsGossiped = 18,
+        peersHelped = 4,
+        helperBytesToday = 340_000L,
+        meshBatteryEstimatePct = 0.6f,
+        transports = listOf(
+            TransportStatusItem("ble_mesh", "Bluetooth mesh", 1, true, latencyMs = 45),
+            TransportStatusItem("nostr", "Public relays", 2, true, latencyMs = 190),
+        ),
+    )
+
+    private fun render(
+        name: String,
+        dark: Boolean = false,
+        fontScale: Float = 1f,
+        rtl: Boolean = false,
+        content: @Composable () -> Unit,
+    ) {
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(baseDensity.density, fontScale = fontScale),
+                LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
+            ) {
+                ConstellationTheme(darkTheme = dark, forceReducedMotion = true) {
+                    androidx.compose.material3.Surface(
+                        color = androidx.compose.material3.MaterialTheme.colorScheme.background,
+                        contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
+                    ) {
+                        content()
+                    }
+                }
+            }
+        }
+        composeRule.onRoot().captureRoboImage("src/test/screenshots/$name.png")
+    }
+
+    @Test fun onboardingLight() = render("onboarding_light") {
+        OnboardingScreen(onFinish = { _, _, _ -> }, onDedicatedNode = {})
+    }
+
+    @Test fun onboardingDark() = render("onboarding_dark", dark = true) {
+        OnboardingScreen(onFinish = { _, _, _ -> }, onDedicatedNode = {})
+    }
+
+    @Test fun meLight() = render("me_light") {
+        MeScreen(
+            profile = sampleProfile,
+            tags = sampleTags,
+            freeTextQuery = "coffee",
+            freeTextSuggestions = listOf(TagSuggestion("Vinyl", "vinyl", TagCategory.MUSIC, "Sample")),
+            relatedSuggestions = listOf(TagSuggestion("Jazz", "jazz", TagCategory.MUSIC, "Sample")),
+            swipeDeck = listOf(TagSuggestion("Sci-fi", "sci-fi", TagCategory.BOOKS, "Sample")),
+            passiveSignals = listOf(PassiveSignalItem("lang", "System language", "English", "No prompt needed")),
+            onFreeTextChange = {},
+            onAddTag = {},
+            onRejectSuggestion = {},
+            onCycleTagVisibility = {},
+            onRemoveTag = {},
+            onUpdateLiveStatus = { _, _ -> },
+            onUpdateLocation = { _, _ -> },
+            onToggleSignal = { _, _ -> },
+            onOpenSettings = {},
+        )
+    }
+
+    @Test fun meDarkFont200() = render("me_dark_font200", dark = true, fontScale = 2f) {
+        MeScreen(
+            profile = sampleProfile,
+            tags = sampleTags,
+            freeTextQuery = "",
+            freeTextSuggestions = emptyList(),
+            relatedSuggestions = emptyList(),
+            swipeDeck = emptyList(),
+            passiveSignals = emptyList(),
+            onFreeTextChange = {},
+            onAddTag = {},
+            onRejectSuggestion = {},
+            onCycleTagVisibility = {},
+            onRemoveTag = {},
+            onUpdateLiveStatus = { _, _ -> },
+            onUpdateLocation = { _, _ -> },
+            onToggleSignal = { _, _ -> },
+            onOpenSettings = {},
+        )
+    }
+
+    @Test fun chatsLight() = render("chats_light") {
+        ChatsListScreen(
+            threads = sampleThreads,
+            onOpenThread = {},
+            onAcceptRequest = {},
+            onDeclineRequest = {},
+            onOpenDiscover = {},
+        )
+    }
+
+    @Test fun chatsRtl() = render("chats_rtl", rtl = true) {
+        ChatsListScreen(
+            threads = sampleThreads,
+            onOpenThread = {},
+            onAcceptRequest = {},
+            onDeclineRequest = {},
+            onOpenDiscover = {},
+        )
+    }
+
+    @Test fun networkLight() = render("network_light") {
+        NetworkScreen(
+            snapshot = sampleNetwork,
+            neverFullNode = false,
+            onMeshModeChange = {},
+            onRefreshReachability = {},
+            onUpgradeFullNode = {},
+            onDowngradeHelper = {},
+        )
+    }
+
+    @Test fun networkDark() = render("network_dark", dark = true) {
+        NetworkScreen(
+            snapshot = sampleNetwork,
+            neverFullNode = false,
+            onMeshModeChange = {},
+            onRefreshReachability = {},
+            onUpgradeFullNode = {},
+            onDowngradeHelper = {},
+        )
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h640dp-xhdpi")
+    fun networkSmallPhone() = render("network_small_360") {
+        NetworkScreen(
+            snapshot = sampleNetwork,
+            neverFullNode = false,
+            onMeshModeChange = {},
+            onRefreshReachability = {},
+            onUpgradeFullNode = {},
+            onDowngradeHelper = {},
+        )
+    }
+}

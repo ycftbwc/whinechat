@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WhineChat</string>
+    <string name="nav_discover">Discover</string>
+    <string name="nav_chats">Chats</string>
+    <string name="nav_me">Me</string>
+    <string name="nav_network">Network</string>
+
+    <string name="onboarding_step1_title">Create your local profile</string>
+    <string name="onboarding_step1_body">No email, phone number, or server. Your name and password unlock keys kept only on this phone.</string>
+    <string name="onboarding_name_label">Display name</string>
+    <string name="onboarding_password_label">Password</string>
+    <string name="onboarding_dedicated_node">Use this phone as a dedicated node</string>
+    <string name="onboarding_step2_title">Optional backup</string>
+    <string name="onboarding_step2_body">There is no company that can reset your password. Save a recovery phrase later in Settings if you skip this now.</string>
+    <string name="onboarding_step3_title">Pick a few interests</string>
+    <string name="onboarding_step3_body">Tap any topic that fits, or skip and add them whenever you like.</string>
+    <string name="onboarding_step4_title">Quiet mesh by default</string>
+    <string name="onboarding_step4_body">Your phone helps nearby phones pass small encrypted notes within a tiny battery and data cap. No mobile data is used for strangers, and you can turn it off anytime.</string>
+    <string name="action_continue">Continue</string>
+    <string name="action_skip">Skip</string>
+    <string name="action_finish">Start using WhineChat</string>
+    <string name="action_back">Back</string>
+
+    <string name="discover_search_hint">Search interests or people</string>
+    <string name="discover_empty_title">Nobody else is here yet</string>
+    <string name="discover_empty_body">WhineChat never shows fake people. Add a few interests to map your own constellation, or invite a friend nearby.</string>
+    <string name="discover_empty_action">Add interests</string>
+    <string name="discover_debug_banner">Sample simulation data (debug build only)</string>
+    <string name="discover_make_group">Make group</string>
+
+    <string name="chats_requests">Requests</string>
+    <string name="chats_messages">Messages</string>
+    <string name="chats_empty_title">No conversations yet</string>
+    <string name="chats_empty_body">Find someone who shares an interest in Discover, or share your invite card.</string>
+    <string name="chats_empty_action">Open Discover</string>
+    <string name="chats_accept">Accept</string>
+    <string name="chats_decline">Decline</string>
+    <string name="chats_send">Send</string>
+    <string name="chats_composer_hint">Write a message</string>
+
+    <string name="me_write_about">Write about yourself</string>
+    <string name="me_write_about_hint">Coffee, cycling at night, sci-fi books…</string>
+    <string name="me_suggested_tags">Suggested from your text</string>
+    <string name="me_quick_picks">Quick picks</string>
+    <string name="me_related_tags">Related to what you like</string>
+    <string name="me_data_we_read">Data we read</string>
+    <string name="me_settings">Settings</string>
+    <string name="me_live_status">Live status</string>
+    <string name="me_coarse_location">Coarse area (optional)</string>
+
+    <string name="network_title">Network</string>
+    <string name="network_mesh_title">Mesh presence</string>
+    <string name="network_helping_title">What your phone is doing</string>
+    <string name="network_technical_details">Technical details</string>
+    <string name="network_full_node_title">Help as a full node</string>
+    <string name="network_full_node_downgrade">Switch back to Helper</string>
+    <string name="network_full_node_upgrade">Become a full node</string>
+    <string name="network_check_again">Check connection</string>
+
+    <string name="settings_title">Settings</string>
+    <string name="settings_safety">Safety and ghost mode</string>
+    <string name="settings_devices">Linked devices and nodes</string>
+    <string name="settings_security">Two-step lock and recovery</string>
+    <string name="settings_instances">Instance lists</string>
+    <string name="settings_share_apk">Share this app</string>
+    <string name="settings_data_caps">Data caps and limits</string>
+    <string name="settings_about">About and privacy limits</string>
+</resources>
