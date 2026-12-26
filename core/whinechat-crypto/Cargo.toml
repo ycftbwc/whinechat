@@ -17,11 +17,13 @@ sha2.workspace = true
 rand.workspace = true
 zeroize.workspace = true
 subtle.workspace = true
-cpufeatures.workspace = true
 totp-rs.workspace = true
 bip39.workspace = true
 thiserror.workspace = true
 serde.workspace = true
+
+[target.'cfg(any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64"))'.dependencies]
+cpufeatures.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
