@@ -21,7 +21,6 @@ cpufeatures.workspace = true
 totp-rs.workspace = true
 bip39.workspace = true
 thiserror.workspace = true
-hex.workspace = true
 serde.workspace = true
 
 [dev-dependencies]

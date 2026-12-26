@@ -10,11 +10,15 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.whinechat.designsystem.ConstellationTheme
+import com.whinechat.model.ChatMessage
 import com.whinechat.model.ChatThread
 import com.whinechat.model.CoarseLocation
+import com.whinechat.model.CommunityBlocklistEntry
 import com.whinechat.model.DeliveryState
 import com.whinechat.model.DiscoveryMode
 import com.whinechat.model.IdentityProfile
+import com.whinechat.model.InstanceEntry
+import com.whinechat.model.LinkedDevice
 import com.whinechat.model.LiveStatus
 import com.whinechat.model.MatchExplanation
 import com.whinechat.model.MeshMode
@@ -270,6 +274,86 @@ class ScreenshotSuiteTest {
             onBlockOrMute = { _, _ -> },
             onGoToMe = {},
             initialListView = true,
+        )
+    }
+
+    @Test fun discoverEmpty() = render("discover_empty") {
+        DiscoverScreen(
+            myHandle = "Deniz#7F2A",
+            myTags = emptyList(),
+            peers = emptyList(),
+            mode = DiscoveryMode.SHARED_INTERESTS,
+            onModeChange = {},
+            onRequestChat = {},
+            onCreateGroup = { _, _ -> },
+            onBlockOrMute = { _, _ -> },
+            onGoToMe = {},
+        )
+    }
+
+    @Test fun chatsEmpty() = render("chats_empty") {
+        ChatsListScreen(
+            threads = emptyList(),
+            onOpenThread = {},
+            onAcceptRequest = {},
+            onDeclineRequest = {},
+            onOpenDiscover = {},
+        )
+    }
+
+    @Test fun conversationLight() = render("conversation_light") {
+        ConversationScreen(
+            thread = sampleThreads[1],
+            messages = listOf(
+                ChatMessage("m1", "t1", "pk2", "Maya", "Are you bringing your bike?", 1, false, DeliveryState.DELIVERED),
+                ChatMessage("m2", "t1", "pk1", "Deniz", "Yes! Leaving around 10.", 2, true, DeliveryState.STORED_IN_MAILBOX),
+            ),
+            onSend = {},
+            onBack = {},
+        )
+    }
+
+    @Test fun settingsLight() = render("settings_light") {
+        SettingsScreen(
+            profile = sampleProfile,
+            devices = listOf(LinkedDevice("d1", "This phone", "Android", isCurrent = true, isOnline = true)),
+            instances = listOf(InstanceEntry("i1", "nostr", "wss://relay.example", "Sample operator")),
+            blocklist = listOf(CommunityBlocklistEntry("b1", "Spam#0000 (sample)", "00", "Muted locally", true)),
+            dailyCapMb = 5,
+            onBack = {},
+            onGhostModeChange = { _, _ -> },
+            onNeverFullNodeChange = {},
+            onMaxResistanceChange = {},
+            onDataCapChange = {},
+            onPairNode = {},
+            onRevokeDevice = {},
+            onAddInstance = { _, _ -> },
+            onToggleInstance = { _, _ -> },
+            onRemoveInstance = {},
+            onRemoveBlock = {},
+            onImportTagsText = {},
+        )
+    }
+
+    @Test fun settingsDark() = render("settings_dark", dark = true) {
+        SettingsScreen(
+            profile = sampleProfile,
+            devices = listOf(LinkedDevice("d1", "This phone", "Android", isCurrent = true, isOnline = true)),
+            instances = listOf(InstanceEntry("i1", "nostr", "wss://relay.example", "Sample operator")),
+            blocklist = emptyList(),
+            dailyCapMb = 5,
+            onBack = {},
+            onGhostModeChange = { _, _ -> },
+            onNeverFullNodeChange = {},
+            onMaxResistanceChange = {},
+            onDataCapChange = {},
+            onPairNode = {},
+            onRevokeDevice = {},
+            onAddInstance = { _, _ -> },
+            onToggleInstance = { _, _ -> },
+            onRemoveInstance = {},
+            onRemoveBlock = {},
+            onImportTagsText = {},
         )
     }
 }

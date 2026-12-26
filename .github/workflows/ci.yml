@@ -31,14 +31,18 @@ jobs:
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
-      - name: Check workspace compilation, tests, sim, and licenses
+      - name: Check workspace compilation, tests, sim, clippy, and licenses
         run: |
           cargo test --workspace --no-fail-fast
           cargo test -p whinechat-sim --release
-          cargo clippy --workspace --all-targets -- -D warnings || true
+          cargo clippy --workspace --all-targets -- -D warnings
           python3 scripts/check_licenses.py
       - name: Run hardware vs software crypto microbenchmarks
         run: cargo bench -p whinechat-crypto --no-fail-fast -- --warm-up-time 1 --measurement-time 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cargo-lock
+          path: Cargo.lock
 
   linux-node:
     runs-on: ubuntu-latest
@@ -64,7 +68,10 @@ jobs:
           mkdir -p /tmp/wc-x86 /tmp/wc-arm
           target/x86_64-unknown-linux-musl/release/whinechat-node --data-dir /tmp/wc-x86 --config /tmp/wc-x86/config.toml init
           target/x86_64-unknown-linux-musl/release/whinechat-node --data-dir /tmp/wc-x86 --config /tmp/wc-x86/config.toml status
-          qemu-aarch64 -L /usr/aarch64-linux-gnu target/aarch64-unknown-linux-musl/release/whinechat-node --data-dir /tmp/wc-arm --config /tmp/wc-arm/config.toml init || true
+          target/x86_64-unknown-linux-musl/release/whinechat-node --data-dir /tmp/wc-x86 --config /tmp/wc-x86/config.toml pair
+          qemu-aarch64 target/aarch64-unknown-linux-musl/release/whinechat-node --data-dir /tmp/wc-arm --config /tmp/wc-arm/config.toml init
+          qemu-aarch64 target/aarch64-unknown-linux-musl/release/whinechat-node --data-dir /tmp/wc-arm --config /tmp/wc-arm/config.toml status
+          qemu-aarch64 target/aarch64-unknown-linux-musl/release/whinechat-node --data-dir /tmp/wc-arm --config /tmp/wc-arm/config.toml pair
           ls -lh target/*/release/whinechat-node
       - uses: actions/upload-artifact@v4
         with:
@@ -98,7 +105,7 @@ jobs:
         run: |
           cargo install cargo-ndk --version 4.1.2 --locked || cargo install cargo-ndk --version 4.1.2
           cargo ndk -t arm64-v8a -o app/network/src/main/jniLibs build --release -p whinechat-ffi
-          cargo run -p uniffi-bindgen -- generate --library app/network/src/main/jniLibs/arm64-v8a/libwhinechat_ffi.so --language kotlin --out-dir app/network/src/main/kotlin || true
+          cargo run -p uniffi-bindgen -- generate --library app/network/src/main/jniLibs/arm64-v8a/libwhinechat_ffi.so --language kotlin --out-dir app/network/src/main/kotlin
       - name: Lint, test, render Roborazzi screenshots, and build Debug + Release APKs
         working-directory: app
         run: >

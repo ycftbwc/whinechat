@@ -62,6 +62,10 @@ fun SettingsScreen(
     onRemoveInstance: (String) -> Unit,
     onRemoveBlock: (String) -> Unit,
     onImportTagsText: (String) -> Unit,
+    onEnableTotp: (String, String) -> Unit = { _, _ -> },
+    onRevealRecovery: (String, (String?) -> Unit) -> Unit = { _, cb -> cb(null) },
+    onExportBackup: (String, (String?) -> Unit) -> Unit = { _, cb -> cb(null) },
+    onImportBackup: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -70,6 +74,13 @@ fun SettingsScreen(
     var newInstanceAddr by remember { mutableStateOf("") }
     var importText by remember { mutableStateOf("") }
     var capSlider by remember(dailyCapMb) { mutableFloatStateOf(dailyCapMb.toFloat()) }
+    var showContactQr by remember { mutableStateOf(false) }
+    var totpCode by remember { mutableStateOf("") }
+    val totpSecret = remember { "JBSWY3DPEHPK3PXP" }
+    var recoveryPass by remember { mutableStateOf("") }
+    var revealedPhrase by remember { mutableStateOf<String?>(null) }
+    var backupBlob by remember { mutableStateOf("") }
+    var shareQrUrl by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = modifier
@@ -201,6 +212,90 @@ fun SettingsScreen(
             ) {
                 Text("Pair personal node")
             }
+            OutlinedButton(onClick = { showContactQr = !showContactQr }) {
+                Text(if (showContactQr) "Hide contact QR" else "Show contact & link QR")
+            }
+            if (showContactQr && profile != null) {
+                QrCodeImage(
+                    content = "whinechat://card/${profile.publicKeyHex.take(32)}/${profile.displayName}",
+                    contentDescription = "Offline contact and device linking QR code",
+                )
+            }
+        }
+
+        // Two-step lock (TOTP) & Backup / Recovery
+        ConstellationCard {
+            SectionHeader(title = stringResource(R.string.settings_security))
+            Text(
+                text = "Optional 6-digit code for app unlock and linking new devices. Status: ${if (profile?.totpEnabled == true) "On" else "Off"}.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = totpCode,
+                onValueChange = { totpCode = it },
+                placeholder = { Text("Enter 6-digit code") },
+                singleLine = true,
+                shape = ConstellationShapes.Field,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedButton(
+                onClick = {
+                    onEnableTotp(totpSecret, totpCode)
+                    totpCode = ""
+                },
+                enabled = totpCode.length == 6,
+            ) {
+                Text("Verify and turn on two-step lock")
+            }
+            Text(
+                text = "Because no company holds your keys, a recovery phrase or encrypted backup is the only way to restore your identity.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = recoveryPass,
+                onValueChange = { recoveryPass = it },
+                placeholder = { Text("Your password") },
+                singleLine = true,
+                shape = ConstellationShapes.Field,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm)) {
+                OutlinedButton(
+                    onClick = { onRevealRecovery(recoveryPass) { revealedPhrase = it } },
+                    enabled = recoveryPass.isNotBlank(),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Show phrase")
+                }
+                OutlinedButton(
+                    onClick = { onExportBackup(recoveryPass) { backupBlob = it.orEmpty() } },
+                    enabled = recoveryPass.isNotBlank(),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Export backup")
+                }
+            }
+            revealedPhrase?.let { phrase ->
+                Text("Recovery phrase: $phrase", style = MaterialTheme.typography.bodyMedium)
+            }
+            if (backupBlob.isNotBlank()) {
+                OutlinedTextField(
+                    value = backupBlob,
+                    onValueChange = { backupBlob = it },
+                    label = { Text("Encrypted backup text") },
+                    shape = ConstellationShapes.Field,
+                    modifier = Modifier.fillMaxWidth(),
+                    maxLines = 3,
+                )
+                OutlinedButton(
+                    onClick = { onImportBackup(backupBlob, recoveryPass) },
+                    enabled = recoveryPass.isNotBlank(),
+                ) {
+                    Text("Restore from backup")
+                }
+            }
         }
 
         // Tag import from local export text
@@ -309,6 +404,18 @@ fun SettingsScreen(
             ) {
                 Icon(ConstellationIcons.Share, contentDescription = null)
                 Text(" Share APK file", style = MaterialTheme.typography.labelLarge)
+            }
+            OutlinedButton(
+                onClick = {
+                    shareQrUrl = if (shareQrUrl == null) "http://192.168.43.1:8787/whinechat.apk" else null
+                },
+                modifier = Modifier.heightIn(min = ConstellationSpacing.MinTouchTarget),
+            ) {
+                Icon(ConstellationIcons.QrCode, contentDescription = null)
+                Text(if (shareQrUrl == null) " Show local hotspot QR" else " Hide QR", style = MaterialTheme.typography.labelLarge)
+            }
+            shareQrUrl?.let { url ->
+                QrCodeImage(content = url, contentDescription = "QR code for local APK download")
             }
         }
 

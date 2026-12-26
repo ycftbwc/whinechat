@@ -26,9 +26,11 @@ use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret as X25519Secret};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[allow(deprecated)]
 cpufeatures::new!(cpuid_aes, "aes");
 
 #[cfg(target_arch = "aarch64")]
+#[allow(deprecated)]
 cpufeatures::new!(cpuid_aes, "aes");
 
 pub const CIPHER_AES_256_GCM: u8 = 0x01;
@@ -399,8 +401,16 @@ pub fn verify_totp_code(secret_base32: &str, code: &str) -> Result<bool, CryptoE
     let raw = Secret::Encoded(secret_base32.to_string())
         .to_bytes()
         .map_err(|e| CryptoError::Totp(e.to_string()))?;
-    let totp = TOTP::new(Algorithm::SHA1, 6, 1, 30, raw)
-        .map_err(|e| CryptoError::Totp(e.to_string()))?;
+    let totp = TOTP::new(
+        Algorithm::SHA1,
+        6,
+        1,
+        30,
+        raw,
+        Some("WhineChat".to_string()),
+        "user".to_string(),
+    )
+    .map_err(|e| CryptoError::Totp(e.to_string()))?;
     totp.check_current(code)
         .map_err(|e| CryptoError::Totp(e.to_string()))
 }

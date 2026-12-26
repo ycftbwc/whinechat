@@ -6,7 +6,7 @@ import com.whinechat.data.LocalIdentityRepository
 import com.whinechat.data.PassiveSignalReader
 import com.whinechat.data.TagEngine
 import com.whinechat.data.WhineChatDatabase
-import com.whinechat.network.LocalOfflineEngine
+import com.whinechat.network.RustBackedEngine
 import com.whinechat.network.WhineChatEngine
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.context.startKoin
@@ -25,7 +25,7 @@ val appModule = module {
     }
     single { PassiveSignalReader(androidContext()) }
     single { LocalIdentityRepository(androidContext(), get()) }
-    single<WhineChatEngine> { LocalOfflineEngine() }
+    single<WhineChatEngine> { RustBackedEngine(androidContext()) }
     viewModel {
         MainViewModel(
             identityRepo = get(),

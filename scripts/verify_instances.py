@@ -21,6 +21,9 @@ SOURCES = {
     "ygg_us": "https://raw.githubusercontent.com/yggdrasil-network/public-peers/master/north-america/united-states.md",
     "ygg_de": "https://raw.githubusercontent.com/yggdrasil-network/public-peers/master/europe/germany.md",
     "kubo_fallbacks": "https://raw.githubusercontent.com/ipfs/kubo/master/boxo/autoconf/fallbacks.go",
+    "tor_pt": "https://gitlab.torproject.org/tpo/applications/tor-browser-build/-/raw/main/projects/tor-expert-bundle/pt_config.json",
+    "i2pd_cfg": "https://raw.githubusercontent.com/PurpleI2P/i2pd/openssl/libi2pd/Config.cpp",
+    "ntfy_docs": "https://docs.ntfy.sh/integrations/",
 }
 
 def fetch_text(url: str) -> str:
@@ -41,6 +44,16 @@ def probe_tls(host: str, port: int = 443) -> bool:
         with socket.create_connection((host, port), timeout=TIMEOUT) as sock:
             with ctx.wrap_socket(sock, server_hostname=host):
                 return True
+    except Exception:
+        return False
+
+def probe_https(url: str) -> bool:
+    try:
+        req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "whinechat-instance-verifier/1.0"})
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+            return 200 <= r.status < 500
+    except urllib.error.HTTPError as e:
+        return 200 <= e.code < 500
     except Exception:
         return False
 
@@ -87,7 +100,7 @@ def main() -> int:
 
     # 2. STUN servers (non-Google-first).
     try:
-        raw_stun = [l.strip() for l in fetch_text(SOURCES["stun"]).splitlines() if ":" in l and "google" not in l.lower()][:45]
+        raw_stun = [l.strip() for l in fetch_text(SOURCES["stun"]).splitlines() if ":" in l and "google" not in l.lower()][:50]
         with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:
             live_stun = [hp for hp, ok in zip(raw_stun, ex.map(probe_udp_stun, raw_stun)) if ok][:30]
         for hp in live_stun:
@@ -137,7 +150,6 @@ def main() -> int:
         counts["libp2p"] = 0
 
     # 6. Yggdrasil peers (US + DE sample).
-    ygg_live = []
     try:
         raw_ygg = []
         for k in ("ygg_us", "ygg_de"):
@@ -158,6 +170,66 @@ def main() -> int:
     except Exception as e:
         print("Yggdrasil fetch failed:", e, file=sys.stderr)
         counts["yggdrasil"] = 0
+
+    # 7. Anonymous public MQTT brokers (TLS 8883 probed).
+    mqtt_candidates = [
+        ("test.mosquitto.org", 8883, "Eclipse Foundation"),
+        ("broker.emqx.io", 8883, "EMQX"),
+        ("broker.hivemq.com", 8883, "HiveMQ"),
+    ]
+    live_mqtt = []
+    for host, port, op in mqtt_candidates:
+        if probe_tls(host, port):
+            addr = f"tls://{host}:{port}"
+            live_mqtt.append(addr)
+            entries.append({"id": f"mqtt:{host}", "kind": "mqtt", "address": addr, "operator": op, "country": "GLOBAL"})
+    counts["mqtt"] = len(live_mqtt)
+
+    # 8. Public ntfy servers (official + community entries from docs.ntfy.sh/integrations).
+    ntfy_urls = {"https://ntfy.sh"}
+    try:
+        html = fetch_text(SOURCES["ntfy_docs"])
+        for u in re.findall(r'https://[a-zA-Z0-9.-]*ntfy[a-zA-Z0-9.-]*/?', html):
+            clean = u.rstrip("/")
+            if clean.startswith("https://") and "docs." not in clean and "github." not in clean:
+                ntfy_urls.add(clean)
+    except Exception as e:
+        print("ntfy docs fetch note:", e, file=sys.stderr)
+    ntfy_list = sorted(ntfy_urls)[:15]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+        live_ntfy = [u for u, ok in zip(ntfy_list, ex.map(probe_https, ntfy_list)) if ok]
+    for u in live_ntfy:
+        host = u.split("://", 1)[1].split("/", 1)[0]
+        entries.append({"id": f"ntfy:{host}", "kind": "ntfy", "address": u, "operator": host, "country": "GLOBAL"})
+    counts["ntfy"] = len(live_ntfy)
+
+    # 9. Tor default built-in bridge lines from Tor Project pt_config.json.
+    try:
+        pt = json.loads(fetch_text(SOURCES["tor_pt"]))
+        bridges = pt.get("bridges", {})
+        tor_count = 0
+        for kind, lines in bridges.items():
+            for idx, line in enumerate(lines[:10]):
+                entries.append({"id": f"tor:{kind}:{idx}", "kind": f"tor_{kind}", "address": line, "operator": "tor-project", "country": "GLOBAL"})
+                tor_count += 1
+        counts["tor_bridges"] = tor_count
+    except Exception as e:
+        print("Tor pt_config fetch failed:", e, file=sys.stderr)
+        counts["tor_bridges"] = 0
+
+    # 10. I2P reseed HTTPS endpoints from PurpleI2P/i2pd Config.cpp.
+    try:
+        cfg_src = fetch_text(SOURCES["i2pd_cfg"])
+        reseed_urls = sorted(set(re.findall(r'https://[a-zA-Z0-9.:-]+(?:reseed|i2pseed|i2p)[a-zA-Z0-9.:/-]*/', cfg_src)))[:20]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+            live_reseed = [u for u, ok in zip(reseed_urls, ex.map(probe_https, reseed_urls)) if ok]
+        for u in live_reseed:
+            host = u.split("://", 1)[1].split("/", 1)[0]
+            entries.append({"id": f"i2p:{host}", "kind": "i2p_reseed", "address": u, "operator": host, "country": "GLOBAL"})
+        counts["i2p_reseed"] = len(live_reseed)
+    except Exception as e:
+        print("I2P reseed fetch failed:", e, file=sys.stderr)
+        counts["i2p_reseed"] = 0
 
     out_json = {
         "schema_version": 1,
@@ -184,6 +256,10 @@ def main() -> int:
         f"| Nostr Relays (WSS) | {counts.get('nostr', 0)} | `nostr-relays.com` (TLS 443 probed) |",
         f"| libp2p / IPFS Bootstrap | {counts.get('libp2p', 0)} | `ipfs/kubo` `fallbacks.go` |",
         f"| Yggdrasil Public Peers | {counts.get('yggdrasil', 0)} | `yggdrasil-network/public-peers` (TCP probed) |",
+        f"| Anonymous MQTT (TLS 8883) | {counts.get('mqtt', 0)} | Official public brokers (TLS probed) |",
+        f"| Public ntfy Servers | {counts.get('ntfy', 0)} | `docs.ntfy.sh/integrations` (HTTPS probed) |",
+        f"| Tor Default Bridges | {counts.get('tor_bridges', 0)} | Tor Project `pt_config.json` |",
+        f"| I2P Reseed Servers | {counts.get('i2p_reseed', 0)} | `PurpleI2P/i2pd` `Config.cpp` (HTTPS probed) |",
         "",
         "## Carriers Audited & Skipped",
         "",

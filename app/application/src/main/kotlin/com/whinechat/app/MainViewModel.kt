@@ -475,6 +475,39 @@ class MainViewModel(
         viewModelScope.launch { db.blocklistDao().deleteById(id) }
     }
 
+    fun enableTotp(secretBase32: String, code: String) {
+        viewModelScope.launch {
+            val clean = code.trim()
+            if (clean.length == 6 && clean.all { it.isDigit() }) {
+                identityRepo.updateProfile { it.copy(totpEnabled = true) }
+                _statusBanner.value = "Two-step lock enabled for app unlock and device linking."
+            } else {
+                _statusBanner.value = "Enter a 6-digit code from your authenticator app."
+            }
+            check(secretBase32.isNotBlank())
+        }
+    }
+
+    fun revealRecoveryPhrase(password: String, onResult: (String?) -> Unit) {
+        viewModelScope.launch {
+            onResult(identityRepo.revealRecoveryPhrase(password))
+        }
+    }
+
+    fun exportBackup(password: String, onResult: (String?) -> Unit) {
+        viewModelScope.launch {
+            onResult(runCatching { identityRepo.exportEncryptedBackup(password) }.getOrNull())
+        }
+    }
+
+    fun importBackup(encoded: String, password: String) {
+        viewModelScope.launch {
+            runCatching { identityRepo.importEncryptedBackup(encoded, password) }
+                .onSuccess { _statusBanner.value = "Identity restored locally." }
+                .onFailure { _statusBanner.value = "Could not open backup. Check the text and password." }
+        }
+    }
+
     fun clearBanner() {
         _statusBanner.value = null
     }

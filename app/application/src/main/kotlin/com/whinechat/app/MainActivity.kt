@@ -144,6 +144,10 @@ fun WhineChatRoot(viewModel: MainViewModel = koinViewModel()) {
                     onRemoveInstance = viewModel::removeInstance,
                     onRemoveBlock = viewModel::removeBlockEntry,
                     onImportTagsText = viewModel::importTagsFromText,
+                    onEnableTotp = viewModel::enableTotp,
+                    onRevealRecovery = viewModel::revealRecoveryPhrase,
+                    onExportBackup = viewModel::exportBackup,
+                    onImportBackup = viewModel::importBackup,
                     modifier = mod,
                 )
 
