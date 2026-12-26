@@ -38,7 +38,7 @@ jobs:
           cargo clippy --workspace --all-targets -- -D warnings
           python3 scripts/check_licenses.py
       - name: Run hardware vs software crypto microbenchmarks
-        run: cargo bench -p whinechat-crypto --no-fail-fast -- --warm-up-time 1 --measurement-time 2
+        run: cargo bench -p whinechat-crypto --bench crypto_bench -- --warm-up-time 1 --measurement-time 2
       - uses: actions/upload-artifact@v4
         with:
           name: cargo-lock
