@@ -13,12 +13,15 @@ import com.whinechat.designsystem.ConstellationTheme
 import com.whinechat.model.ChatThread
 import com.whinechat.model.CoarseLocation
 import com.whinechat.model.DeliveryState
+import com.whinechat.model.DiscoveryMode
 import com.whinechat.model.IdentityProfile
 import com.whinechat.model.LiveStatus
+import com.whinechat.model.MatchExplanation
 import com.whinechat.model.MeshMode
 import com.whinechat.model.NetworkSnapshot
 import com.whinechat.model.NodeTier
 import com.whinechat.model.PassiveSignalItem
+import com.whinechat.model.PeerSummary
 import com.whinechat.model.ReachabilityClass
 import com.whinechat.model.TagCategory
 import com.whinechat.model.TagItem
@@ -213,6 +216,60 @@ class ScreenshotSuiteTest {
             onRefreshReachability = {},
             onUpgradeFullNode = {},
             onDowngradeHelper = {},
+        )
+    }
+
+    private val samplePeers = listOf(
+        PeerSummary(
+            publicKeyHex = "a1".repeat(32),
+            displayName = "Maya (sample)",
+            shortFingerprint = "Q9L1",
+            tags = listOf("Coffee", "Cycling", "Jazz"),
+            coarseLocationLabel = "North Quarter",
+            hopCount = 1,
+            isNearbyRadio = true,
+            matchExplanation = MatchExplanation(listOf("Coffee", "Cycling"), "Nearby (1 hop)", 3.5f),
+            isSimulatedDebug = true,
+        ),
+        PeerSummary(
+            publicKeyHex = "b2".repeat(32),
+            displayName = "Sam (sample)",
+            shortFingerprint = "K4P2",
+            tags = listOf("Cycling", "Open source"),
+            coarseLocationLabel = "Harbor",
+            hopCount = 2,
+            isNearbyRadio = true,
+            matchExplanation = MatchExplanation(listOf("Cycling"), "Nearby (2 hop)", 2.5f),
+            isSimulatedDebug = true,
+        ),
+    )
+
+    @Test fun discoverGraphLight() = render("discover_graph_light") {
+        DiscoverScreen(
+            myHandle = "Deniz#7F2A",
+            myTags = sampleTags,
+            peers = samplePeers,
+            mode = DiscoveryMode.SHARED_INTERESTS,
+            onModeChange = {},
+            onRequestChat = {},
+            onCreateGroup = { _, _ -> },
+            onBlockOrMute = { _, _ -> },
+            onGoToMe = {},
+        )
+    }
+
+    @Test fun discoverListDark() = render("discover_list_dark", dark = true) {
+        DiscoverScreen(
+            myHandle = "Deniz#7F2A",
+            myTags = sampleTags,
+            peers = samplePeers,
+            mode = DiscoveryMode.SHARED_INTERESTS,
+            onModeChange = {},
+            onRequestChat = {},
+            onCreateGroup = { _, _ -> },
+            onBlockOrMute = { _, _ -> },
+            onGoToMe = {},
+            initialListView = true,
         )
     }
 }
