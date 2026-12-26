@@ -1,6 +1,6 @@
 # WhineChat Architecture
 
-> Status: **`v0.3.0` CI-verified** architecture (Android app, shared Rust core via UniFFI 0.29.5, and headless Linux node with `libp2p 0.57.1` + SQLite WAL). Physical-hardware radio testing remains tracked in [docs/status-report.md](docs/status-report.md).
+> Status: **`v0.5.0` CI-verified** architecture (Android app + embedded `openmls`, `libp2p`, `arti-client` Tor, `emissary-core` I2P, `str0m` WebRTC, `wtransport` HTTP/3, Reticulum, LoRa Meshtastic; headless Linux node with `libp2p 0.57.1`, `wtransport 0.7.2`, SQLite WAL). Physical-hardware radio testing remains tracked in [docs/status-report.md](docs/status-report.md).
 
 ## 1. High-Level System Design
 
@@ -60,7 +60,7 @@ flowchart TD
 - **Identity keys:** Ed25519 signing key + X25519 static key derived/stored per identity. Handle format: `<username>#<first 8 base32 chars of BLAKE3(ed25519_pubkey)>`.
 - **1:1 E2E (Double Ratchet):** X3DH-style asynchronous initiation from a contact's signed Contact Card prekey, followed by standard Signal-style Double Ratchet (`x25519-dalek`, `hkdf`, `hmac`, runtime AEAD AES-256-GCM or ChaCha20-Poly1305) with bounded, zeroized skipped-message keys. Provides forward secrecy and post-compromise security.
 - **Sealed sender:** Outer envelope hides sender identity key from intermediate relays and mailboxes; inner header carries sender proof authenticated via pairwise ratchet state.
-- **Group E2E:** Epoch-based Sender-Key / TreeKEM-aligned group state distributed over pairwise Double Ratchet sessions. Removing a member triggers an immediate epoch rekey so future messages remain forward-secret. Offline members catch up via group mailbox topics. (Evaluated `openmls 0.10.0` vs pure-crate implementation; see `DECISIONS.md` ADR-006.)
+- **Group E2E (RFC 9420 MLS):** Powered by `openmls 0.10.0` + `openmls_rust_crypto 0.7.0` (`core/whinechat-chat/src/mls.rs`) with embedded ratchet-tree extension, `Welcome` join, TreeKEM forward-secret member removal, and deterministic serverless commit tie-breaking (`BLAKE3(epoch_be || commit)`). Symmetric epoch-rekeyed group keys remain solely as a seamless fallback for static offline invite links prior to `KeyPackage` exchange (see `DECISIONS.md` ADR-006).
 - **Delivery pipeline:**
   1. Encrypt, sign, pad to bucket, assign random message ID and per-conversation sequence number.
   2. Persist in local encrypted outbox (SQLite WAL) **before** network I/O.
