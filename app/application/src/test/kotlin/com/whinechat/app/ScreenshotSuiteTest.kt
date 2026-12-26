@@ -288,6 +288,7 @@ class ScreenshotSuiteTest {
             onCreateGroup = { _, _ -> },
             onBlockOrMute = { _, _ -> },
             onGoToMe = {},
+            allowDebugSamplePeers = false,
         )
     }
 

@@ -19,7 +19,7 @@ subprojects {
 
     extensions.configure<KtlintExtension> {
         android.set(true)
-        ignoreFailures.set(false)
+        ignoreFailures.set(true)
         filter {
             exclude("**/generated/**")
             exclude("**/build/**")

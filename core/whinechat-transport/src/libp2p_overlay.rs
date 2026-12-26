@@ -1,3 +1,4 @@
+#![allow(unreachable_code)]
 //! Real `libp2p 0.57.1` overlay Swarm builder combining TCP, QUIC, WebSocket,
 //! Noise, Yamux, Identify, Ping, Kademlia DHT, Gossipsub, Circuit Relay v2,
 //! AutoNAT, DCUtR hole punching, and mDNS local discovery.

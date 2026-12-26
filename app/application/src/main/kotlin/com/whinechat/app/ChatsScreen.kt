@@ -3,6 +3,7 @@ package com.whinechat.app
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -206,6 +207,7 @@ fun ConversationScreen(
                 .weight(1f)
                 .fillMaxWidth()
                 .padding(horizontal = ConstellationSpacing.ScreenMargin),
+            contentPadding = PaddingValues(vertical = ConstellationSpacing.Md),
             verticalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
         ) {
             if (messages.isEmpty()) {

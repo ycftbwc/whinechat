@@ -190,7 +190,7 @@ impl MeshRouter {
 
     pub fn record_encounter(&mut self, topic: [u8; 32]) {
         let p = self.encounter_prob.entry(topic).or_insert(0.0);
-        *p = *p + (1.0 - *p) * 0.65;
+        *p += (1.0 - *p) * 0.65;
     }
 
     pub fn decay_encounters(&mut self) {

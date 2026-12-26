@@ -92,7 +92,7 @@ impl EscalationController {
             }
             BlockingClass::DnsPoisoning | BlockingClass::IpBlocking | BlockingClass::SniBlocking | BlockingClass::TlsReset => {
                 self.consecutive_healthy = 0;
-                self.current_stage.max(3).min(4)
+                self.current_stage.clamp(3, 4)
             }
             BlockingClass::TotalShutdown => {
                 self.consecutive_healthy = 0;

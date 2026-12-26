@@ -80,6 +80,7 @@ fun DiscoverScreen(
     onGoToMe: () -> Unit,
     modifier: Modifier = Modifier,
     initialListView: Boolean = false,
+    allowDebugSamplePeers: Boolean = BuildConfig.DEBUG,
 ) {
     var showList by remember { mutableStateOf(initialListView) }
     var search by remember { mutableStateOf("") }
@@ -88,8 +89,14 @@ fun DiscoverScreen(
     var groupTitle by remember { mutableStateOf("") }
     var groupSelection by remember { mutableStateOf(setOf<String>()) }
 
-    val activePeers = remember(peers, myTags) {
-        if (peers.isNotEmpty()) peers else DebugSimulationPeers.samplePeers(myTags.map { it.displayName })
+    val activePeers = remember(peers, myTags, allowDebugSamplePeers) {
+        if (peers.isNotEmpty()) {
+            peers
+        } else if (allowDebugSamplePeers) {
+            DebugSimulationPeers.samplePeers(myTags.map { it.displayName })
+        } else {
+            emptyList()
+        }
     }
     val hasSimulated = activePeers.any { it.isSimulatedDebug }
 
@@ -442,12 +449,13 @@ private fun ConstellationGraphCanvas(
     modifier: Modifier = Modifier,
 ) {
     val extended = ConstellationTheme.extendedColors
+    val labelBg = MaterialTheme.colorScheme.background.copy(alpha = 0.88f)
     val labelStyle = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onBackground)
     val measurer: TextMeasurer = rememberTextMeasurer()
     var panX by remember { mutableFloatStateOf(0f) }
     var panY by remember { mutableFloatStateOf(0f) }
     var zoom by remember { mutableFloatStateOf(1f) }
-    val dashed = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f) }
+    val dashed = remember { PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f) }
 
     Box(
         modifier = modifier.semantics {
@@ -466,16 +474,18 @@ private fun ConstellationGraphCanvas(
                 }
                 .pointerInput(graph) {
                     detectTapGestures { tap ->
+                        val scale = density * 0.85f * zoom
                         val cx = size.width * 0.5f + panX
                         val cy = size.height * 0.5f + panY
                         val hit = graph.nodes.firstOrNull { node ->
                             node.kind == GraphNodeKind.PEER &&
-                                hypot((cx + node.x * zoom) - tap.x, (cy + node.y * zoom) - tap.y) <= (node.radius + 20f) * zoom
+                                hypot((cx + node.x * scale) - tap.x, (cy + node.y * scale) - tap.y) <= (node.radius + 16f) * density * 0.8f
                         }
                         hit?.let { onTapPeer(it.id) }
                     }
                 },
         ) {
+            val scale = density * 0.85f * zoom
             val cx = size.width * 0.5f + panX
             val cy = size.height * 0.5f + panY
             val byId = graph.nodes.associateBy { it.id }
@@ -483,31 +493,42 @@ private fun ConstellationGraphCanvas(
             for (edge in graph.edges) {
                 val a = byId[edge.fromId] ?: continue
                 val b = byId[edge.toId] ?: continue
-                val start = Offset(cx + a.x * zoom, cy + a.y * zoom)
-                val end = Offset(cx + b.x * zoom, cy + b.y * zoom)
+                val start = Offset(cx + a.x * scale, cy + a.y * scale)
+                val end = Offset(cx + b.x * scale, cy + b.y * scale)
                 drawLine(
                     color = if (edge.sharedHighlight) extended.graphEdgeShared else extended.graphEdgeMuted,
                     start = start,
                     end = end,
-                    strokeWidth = if (edge.sharedHighlight) 4.5f else 2f,
+                    strokeWidth = if (edge.sharedHighlight) 2.5.dp.toPx() else 1.2.dp.toPx(),
                     cap = StrokeCap.Round,
                     pathEffect = if (edge.sharedHighlight) null else dashed,
                 )
             }
 
             for (node in graph.nodes) {
-                val center = Offset(cx + node.x * zoom, cy + node.y * zoom)
+                val center = Offset(cx + node.x * scale, cy + node.y * scale)
                 val color = when (node.kind) {
                     GraphNodeKind.ME -> extended.graphNodeMe
                     GraphNodeKind.TAG -> extended.graphNodeTag
                     GraphNodeKind.PEER -> extended.graphNodePeer
                 }
-                val r = node.radius * zoom.coerceIn(0.8f, 1.4f)
+                val r = (node.radius * 0.6f).dp.toPx() * zoom.coerceIn(0.8f, 1.35f)
                 drawCircle(color = color, radius = r, center = center)
-                val measured = measurer.measure(node.label.take(18), style = labelStyle)
+                val shortLabel = node.label.replace(" (sample)", "").take(16)
+                val measured = measurer.measure(shortLabel, style = labelStyle)
+                val lx = center.x - measured.size.width * 0.5f
+                val ly = center.y + r + 3.dp.toPx()
+                drawRect(
+                    color = labelBg,
+                    topLeft = Offset(lx - 3.dp.toPx(), ly - 1.dp.toPx()),
+                    size = androidx.compose.ui.geometry.Size(
+                        measured.size.width + 6.dp.toPx(),
+                        measured.size.height + 2.dp.toPx(),
+                    ),
+                )
                 drawText(
                     textLayoutResult = measured,
-                    topLeft = Offset(center.x - measured.size.width * 0.5f, center.y + r + 4f),
+                    topLeft = Offset(lx, ly),
                 )
             }
         }

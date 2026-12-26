@@ -107,7 +107,11 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = ConstellationSpacing.Md),
+                ) {
                     Text("Ghost mode", style = MaterialTheme.typography.bodyLarge)
                     Text(
                         "Stops nearby advertising and public presence right away.",
@@ -125,7 +129,11 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = ConstellationSpacing.Md),
+                ) {
                     Text("Never be a full node", style = MaterialTheme.typography.bodyLarge)
                     Text(
                         "Recommended for high-risk situations or metered connections.",
@@ -140,7 +148,11 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = ConstellationSpacing.Md),
+                ) {
                     Text("Maximum protection mode", style = MaterialTheme.typography.bodyLarge)
                     Text(
                         "Prefer safer obfuscated paths even when slower.",

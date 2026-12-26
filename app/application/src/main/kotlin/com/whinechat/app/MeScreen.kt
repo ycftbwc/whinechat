@@ -100,12 +100,16 @@ fun MeScreen(
         }
 
         ConstellationCard {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
+                verticalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
             ) {
-                Text(stringResource(R.string.me_live_status), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = stringResource(R.string.me_live_status),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                )
                 val currentVis = profile?.liveStatus?.visibility ?: VisibilityLevel.FRIENDS_ONLY
                 VisibilityBadge(
                     level = currentVis,
@@ -132,12 +136,16 @@ fun MeScreen(
         }
 
         ConstellationCard {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
+                verticalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
             ) {
-                Text(stringResource(R.string.me_coarse_location), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = stringResource(R.string.me_coarse_location),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                )
                 val locVis = profile?.location?.visibility ?: VisibilityLevel.PRIVATE
                 VisibilityBadge(
                     level = locVis,

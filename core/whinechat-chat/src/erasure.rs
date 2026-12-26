@@ -34,7 +34,7 @@ pub fn encode_shards(
     if data_shards == 0 || recovery_shards == 0 {
         return Err(ErasureError::Encode("counts must be >= 1".into()));
     }
-    let mut shard_len = (payload.len() + data_shards - 1) / data_shards;
+    let mut shard_len = payload.len().div_ceil(data_shards);
     if shard_len < 2 {
         shard_len = 2;
     }
@@ -123,7 +123,7 @@ pub fn decode_shards(
 /// Scalar XOR parity fallback (k data + 1 parity) for constrained environments
 /// or equivalence verification against SIMD decoding.
 pub fn scalar_xor_encode(payload: &[u8], data_shards: usize) -> (usize, Vec<Vec<u8>>) {
-    let shard_len = ((payload.len() + data_shards - 1) / data_shards).max(1);
+    let shard_len = payload.len().div_ceil(data_shards).max(1);
     let mut shards = Vec::with_capacity(data_shards + 1);
     let mut parity = vec![0u8; shard_len];
     for i in 0..data_shards {

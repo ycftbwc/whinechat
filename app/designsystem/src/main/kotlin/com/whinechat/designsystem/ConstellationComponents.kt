@@ -338,10 +338,16 @@ fun MeshModeSlider(
                 .semantics { contentDescription = "Mesh presence level: ${selected.label}" },
         )
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = ConstellationSpacing.Xs),
         ) {
-            modes.forEach { mode ->
+            modes.forEachIndexed { idx, mode ->
+                val align = when (idx) {
+                    0 -> androidx.compose.ui.text.style.TextAlign.Start
+                    modes.lastIndex -> androidx.compose.ui.text.style.TextAlign.End
+                    else -> androidx.compose.ui.text.style.TextAlign.Center
+                }
                 Text(
                     text = mode.label,
                     style = MaterialTheme.typography.labelSmall,
@@ -350,8 +356,10 @@ fun MeshModeSlider(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
+                    textAlign = align,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
             }
         }

@@ -140,10 +140,10 @@ object ConstellationLayoutEngine {
             n > 50 -> 55
             else -> 75
         }
-        val repulsion = 18_000f
-        val springLength = 120f
-        val springK = 0.045f
-        val centerGravity = 0.02f
+        val repulsion = 52_000f
+        val springLength = 155f
+        val springK = 0.04f
+        val centerGravity = 0.015f
         val damping = 0.82f
 
         val xs = FloatArray(n)
