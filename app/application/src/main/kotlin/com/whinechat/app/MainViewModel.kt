@@ -180,8 +180,9 @@ class MainViewModel(
             launch {
                 engine.incomingMessages.collect { inc ->
                     val existing = db.chatDao().observeThreads().first().firstOrNull { it.id == inc.threadId }
-                    val storedRef = if (inc.isGroup && !inc.groupKeyHex.isNullOrBlank()) {
-                        InviteCodec.encodeStoredGroupRef(inc.threadId.removePrefix("grp-"), inc.groupKeyHex)
+                    val incGroupKey = inc.groupKeyHex
+                    val storedRef = if (inc.isGroup && !incGroupKey.isNullOrBlank()) {
+                        InviteCodec.encodeStoredGroupRef(inc.threadId.removePrefix("grp-"), incGroupKey)
                     } else {
                         existing?.peerOrGroupKeyHex ?: inc.senderKeyHex
                     }
