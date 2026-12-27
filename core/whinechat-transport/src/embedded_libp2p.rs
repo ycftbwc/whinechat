@@ -72,6 +72,7 @@ pub fn libp2p_start(
     dht_server_mode: bool,
     bootstrap_addrs: Vec<String>,
 ) -> Result<String, String> {
+    crate::ensure_rustls_ring_provider();
     let st = Arc::clone(state());
     {
         let g = st.lock();

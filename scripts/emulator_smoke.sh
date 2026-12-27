@@ -30,7 +30,12 @@ done
 
 if [ "$PASSED" -ne 1 ]; then
   echo "=== TIMED OUT WAITING FOR SELFTEST PASS / native=true ==="
-  adb logcat -d -s WhineChatSelfTest WhineChatCore || true
+  echo "--- PID ---"
+  adb shell pidof com.whinechat.app || echo "PROCESS DEAD"
+  echo "--- SELFTEST & CORE LOGS ---"
+  adb logcat -d -s WhineChatSelfTest WhineChatCore AndroidRuntime libc || true
+  echo "--- CRASH BUFFER ---"
+  adb logcat -d -b crash || true
   exit 1
 fi
 

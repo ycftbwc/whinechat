@@ -414,6 +414,7 @@ pub fn mls_join_external(
     let join_cfg = MlsGroupJoinConfig::builder()
         .use_ratchet_tree_extension(true)
         .build();
+    #[allow(deprecated)]
     let (group, commit_out, _new_gi) = MlsGroup::join_by_external_commit(
         &ctx.provider,
         &ctx.signer,

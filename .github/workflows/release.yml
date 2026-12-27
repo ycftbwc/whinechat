@@ -49,10 +49,11 @@ jobs:
       - name: Strip unneeded symbols from libwhinechat_ffi.so
         run: |
           set -euo pipefail
-          STRIP="$(find "${ANDROID_NDK_HOME:-}" "${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk" -name llvm-strip -type f 2>/dev/null | sort -V | tail -n1 || true)"
-          if [ -n "$STRIP" ]; then
-            "$STRIP" --strip-unneeded "app/network/src/main/jniLibs/${{ matrix.abi }}/libwhinechat_ffi.so"
-          fi
+          NDK_ROOT="${ANDROID_NDK_HOME:-${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk}"
+          STRIP="$(find "$NDK_ROOT" -name llvm-strip -type f 2>/dev/null | sort -V | tail -n1 || true)"
+          echo "Using strip binary: ${STRIP:-MISSING}"
+          test -n "$STRIP"
+          "$STRIP" --strip-all "app/network/src/main/jniLibs/${{ matrix.abi }}/libwhinechat_ffi.so"
           ls -lh "app/network/src/main/jniLibs/${{ matrix.abi }}/libwhinechat_ffi.so"
       - uses: actions/upload-artifact@v4
         with:

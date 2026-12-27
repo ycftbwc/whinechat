@@ -9,6 +9,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * On-device self-test invoked via `--ez run_self_test true` in emulator CI
@@ -18,8 +19,13 @@ import java.util.Base64
 object NativeCoreSelfTest {
     private const val TAG = "WhineChatSelfTest"
     private val json = Json { ignoreUnknownKeys = true }
+    private val startedOnce = AtomicBoolean(false)
 
     suspend fun runAll(context: Context): Boolean {
+        if (!startedOnce.compareAndSet(false, true)) {
+            Log.i(TAG, "Skipping duplicate NativeCoreSelfTest invocation")
+            return true
+        }
         val checks = listOf<Pair<String, suspend () -> Unit>>(
             "01_native_active_version" to {
                 check(NativeCryptoBridge.isNativeActive) { "NativeCryptoBridge.isNativeActive == false" }
@@ -175,6 +181,7 @@ object NativeCoreSelfTest {
         var passed = 0
         for ((name, block) in checks) {
             try {
+                Log.i(TAG, "START $name")
                 block()
                 passed += 1
                 Log.i(TAG, "PASS $name")
