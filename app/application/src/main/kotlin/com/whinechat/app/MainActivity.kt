@@ -9,8 +9,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.fragment.app.FragmentActivity
-import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import com.whinechat.network.NativeCoreSelfTest
 import androidx.compose.foundation.layout.Box
@@ -44,6 +45,8 @@ import org.koin.androidx.compose.koinViewModel
 
 enum class MainTab { DISCOVER, CHATS, ME, NETWORK }
 
+private val selfTestScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
 class MainActivity : FragmentActivity() {
     private var incomingLink = mutableStateOf<String?>(null)
 
@@ -51,7 +54,7 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         incomingLink.value = extractWhineChatLink(intent)
         if (intent?.getBooleanExtra("run_self_test", false) == true) {
-            lifecycleScope.launch(Dispatchers.IO) {
+            selfTestScope.launch {
                 NativeCoreSelfTest.runAll(applicationContext)
             }
         }
