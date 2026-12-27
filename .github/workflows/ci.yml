@@ -14,6 +14,58 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+      node: ${{ steps.filter.outputs.node }}
+      android: ${{ steps.filter.outputs.android }}
+      bench: ${{ steps.filter.outputs.bench }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: filter
+        run: |
+          set -euo pipefail
+          # Always run full matrix on manual dispatch, PRs, or when previous SHA is unavailable.
+          if [ "${{ github.event_name }}" != "push" ] || [ -z "${{ github.event.before }}" ] || [ "${{ github.event.before }}" = "0000000000000000000000000000000000000000" ]; then
+            printf 'rust=true\nnode=true\nandroid=true\nbench=true\n' >> "$GITHUB_OUTPUT"
+            echo "Running full CI matrix (event=${{ github.event_name }})."
+            exit 0
+          fi
+          CHANGED="$(git diff --name-only "${{ github.event.before }}" "${{ github.sha }}" || true)"
+          echo "Changed files:"
+          echo "$CHANGED"
+          RUST=false; NODE=false; ANDROID=false; BENCH=false
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            case "$f" in
+              docs/*|*.md) ;;
+              Cargo.toml|Cargo.lock|core/*)
+                RUST=true; NODE=true; ANDROID=true
+                case "$f" in
+                  core/whinechat-crypto/*|core/whinechat-chat/benches/*|Cargo.toml|Cargo.lock) BENCH=true ;;
+                esac
+                ;;
+              node/*)
+                NODE=true; RUST=true
+                ;;
+              app/*)
+                ANDROID=true
+                ;;
+              .github/workflows/ci.yml|scripts/*)
+                RUST=true; NODE=true; ANDROID=true
+                ;;
+              *)
+                RUST=true; NODE=true; ANDROID=true
+                ;;
+            esac
+          done <<< "$CHANGED"
+          printf 'rust=%s\nnode=%s\nandroid=%s\nbench=%s\n' "$RUST" "$NODE" "$ANDROID" "$BENCH" >> "$GITHUB_OUTPUT"
+          echo "Selected: rust=$RUST node=$NODE android=$ANDROID bench=$BENCH"
+
   security-and-secrets:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -23,6 +75,8 @@ jobs:
         run: python3 scripts/secret_scan.py
 
   rust-core:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -31,6 +85,9 @@ jobs:
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: rust-core
+          cache-on-failure: true
       - name: Check workspace compilation, tests, sim, clippy, wiring, and licenses
         run: |
           cargo test --workspace --all-features --no-fail-fast
@@ -39,6 +96,7 @@ jobs:
           python3 scripts/audit_wiring.py
           python3 scripts/check_licenses.py
       - name: Run hardware vs software crypto and erasure microbenchmarks
+        if: needs.changes.outputs.bench == 'true'
         run: |
           cargo bench -p whinechat-crypto --bench crypto_bench -- --warm-up-time 0.5 --measurement-time 0.5 --sample-size 10
           cargo bench -p whinechat-chat --bench erasure_bench -- --warm-up-time 0.5 --measurement-time 0.5 --sample-size 10
@@ -48,6 +106,8 @@ jobs:
           path: Cargo.lock
 
   linux-node:
+    needs: changes
+    if: needs.changes.outputs.node == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -56,6 +116,9 @@ jobs:
         with:
           targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-node
+          cache-on-failure: true
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-zigbuild
@@ -151,6 +214,8 @@ jobs:
             node/install.sh
 
   android-build:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -162,16 +227,31 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.6.0'
+      - name: Cache prebuilt arm64-v8a FFI library and UniFFI bindings
+        id: ffi-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/network/src/main/jniLibs/arm64-v8a/libwhinechat_ffi.so
+            app/network/src/main/kotlin/uniffi/whinechat_ffi/whinechat_ffi.kt
+          key: ffi-arm64-release-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'core/**') }}
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.ffi-cache.outputs.cache-hit != 'true'
         with:
           targets: aarch64-linux-android
       - uses: Swatinem/rust-cache@v2
+        if: steps.ffi-cache.outputs.cache-hit != 'true'
+        with:
+          key: android-arm64
+          cache-on-failure: true
       - uses: taiki-e/install-action@v2
+        if: steps.ffi-cache.outputs.cache-hit != 'true'
         with:
           tool: cargo-ndk@4.1.2
       - name: Fetch OFL fonts
         run: bash scripts/fetch_fonts.sh
       - name: Build Android arm64 Rust library, generate UniFFI Kotlin bindings, and strip
+        if: steps.ffi-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           cargo ndk -t arm64-v8a -o app/network/src/main/jniLibs build --release -p whinechat-ffi
@@ -211,6 +291,8 @@ jobs:
           path: app/application/build/outputs/apk/**/*.apk
 
   android-emulator-smoke:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -222,16 +304,31 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.6.0'
+      - name: Cache prebuilt x86_64 ci-fast FFI library and UniFFI bindings
+        id: ffi-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/network/src/main/jniLibs/x86_64/libwhinechat_ffi.so
+            app/network/src/main/kotlin/uniffi/whinechat_ffi/whinechat_ffi.kt
+          key: ffi-x86_64-cifast-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'core/**') }}
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.ffi-cache.outputs.cache-hit != 'true'
         with:
           targets: x86_64-linux-android
       - uses: Swatinem/rust-cache@v2
+        if: steps.ffi-cache.outputs.cache-hit != 'true'
+        with:
+          key: android-x86_64
+          cache-on-failure: true
       - uses: taiki-e/install-action@v2
+        if: steps.ffi-cache.outputs.cache-hit != 'true'
         with:
           tool: cargo-ndk@4.1.2
       - name: Fetch OFL fonts
         run: bash scripts/fetch_fonts.sh
       - name: Build Android x86_64 Rust library (ci-fast), generate UniFFI Kotlin bindings, and strip
+        if: steps.ffi-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           cargo ndk -t x86_64 -o app/network/src/main/jniLibs build --profile ci-fast -p whinechat-ffi

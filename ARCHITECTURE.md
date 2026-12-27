@@ -1,6 +1,6 @@
 # WhineChat Architecture
 
-> Status: **`v0.5.0` CI-verified** architecture (Android app + embedded `openmls`, `libp2p`, `arti-client` Tor, `emissary-core` I2P, `str0m` WebRTC, `wtransport` HTTP/3, Reticulum, LoRa Meshtastic; headless Linux node with `libp2p 0.57.1`, `wtransport 0.7.2`, SQLite WAL). Physical-hardware radio testing remains tracked in [docs/status-report.md](docs/status-report.md).
+> Status: **`v0.6.0` CI-verified** architecture (real native Rust core live in `classes.dex` verified 12/12 on Android 14 emulator; Android app + embedded `openmls` incl. external join, `libp2p 0.57.1` with Kad providers/Rendezvous/Quad9 DNS, `arti-client` Tor, `emissary-core` I2P, `str0m` WebRTC w/ trickle ICE, `wtransport` HTTP/3 streams+datagrams, Reticulum w/ `ANNOUNCE`, BEP-14 LSD/BEP-11 PEX, BEP-5 DHT `announce_peer`, BEP-15/HTTP tracker `announce`, Nostr NIP-65/66/77, bidirectional LoRa Meshtastic USB-OTG, real-time Live Activity feed; headless Linux node with `libp2p 0.57.1`, `wtransport 0.7.2`, SQLite WAL). Physical-hardware radio testing remains tracked in [docs/status-report.md](docs/status-report.md).
 
 ## 1. High-Level System Design
 
