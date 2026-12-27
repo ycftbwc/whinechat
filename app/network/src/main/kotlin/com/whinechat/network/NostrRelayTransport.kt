@@ -24,7 +24,9 @@ import java.net.Proxy
 import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.SSLException
 
 /**
@@ -57,31 +59,41 @@ class NostrRelayTransport(
     @Volatile private var activeDoh: Boolean = false
     @Volatile private var activeTor: Boolean = false
     @Volatile private var client: OkHttpClient = buildClient(doh = false, tor = false)
+    private val lastRoutingRebuildMs = AtomicLong(0L)
 
     fun configureRouting(doh: Boolean, tor: Boolean) {
-        if (doh != activeDoh || tor != activeTor) {
-            activeDoh = doh
-            activeTor = tor
-            client = buildClient(doh, tor)
-            if (poolUrls.isNotEmpty()) {
-                val urls = poolUrls
-                stop()
-                poolUrls = urls
-                val target = targetCount.get().coerceAtMost(urls.size)
-                urls.take(target).forEach { connectRelay(it) }
-            }
+        if (doh == activeDoh && tor == activeTor) return
+        val now = System.currentTimeMillis()
+        val prev = lastRoutingRebuildMs.get()
+        if (prev != 0L && now - prev < 15_000L) return
+        lastRoutingRebuildMs.set(now)
+        activeDoh = doh
+        activeTor = tor
+        client = buildClient(doh, tor)
+        if (poolUrls.isNotEmpty()) {
+            val urls = poolUrls
+            val target = targetCount.get().coerceAtMost(urls.size)
+            closeAllSockets("routing")
+            isStopped.set(false)
+            urls.take(target).forEach { connectRelay(it) }
         }
     }
 
-    private val sockets = ConcurrentHashMap<String, WebSocket>()
+    private val openSockets = ConcurrentHashMap<String, WebSocket>()
+    private val pendingSockets = ConcurrentHashMap<String, WebSocket>()
     private val latencies = ConcurrentHashMap<String, Int>()
     private val pendingEventMsgIds = ConcurrentHashMap<String, String>()
     private val inboxTopics = ConcurrentHashMap.newKeySet<String>()
     private val rendezvousTopics = ConcurrentHashMap.newKeySet<String>()
+    private val seenDiscoveredRelays = ConcurrentHashMap.newKeySet<String>()
+    private val failedUrlCooldowns = ConcurrentHashMap<String, Long>()
     private val targetCount = AtomicInteger(3)
+    private val isStopped = AtomicBoolean(false)
+    private val lastFailureReplaceMs = AtomicLong(0L)
+    private val lastEmittedStatus = java.util.concurrent.atomic.AtomicReference<Pair<Int, String>?>(null)
     private var localSeedHex: String = ""
     private var localEd25519Hex: String = ""
-    private var poolUrls: List<String> = emptyList()
+    @Volatile private var poolUrls: List<String> = emptyList()
     private val idByUrl = ConcurrentHashMap<String, String>()
 
     fun configureIdentity(seedHex: String, ed25519Hex: String) {
@@ -104,48 +116,86 @@ class NostrRelayTransport(
         rendezvousTopics.clear()
         rendezvousTopics.add("whinechat")
         topics.take(10).forEach { if (it.isNotBlank()) rendezvousTopics.add(it) }
-        sockets.values.forEach { subscribeDiscovery(it) }
+        openSockets.values.forEach { subscribeDiscovery(it) }
     }
 
     fun start(instances: List<InstanceEntry>, maxRelays: Int = 3) {
-        val enabledRelays = instances.filter { it.enabled && it.kind == "nostr" && it.address.startsWith("wss://") }
-        enabledRelays.forEach { idByUrl[it.address.trim()] = it.id }
-        poolUrls = enabledRelays.map { it.address.trim() }.distinct()
-        if (poolUrls.isEmpty()) {
-            onStatusChanged(0, 0, 0, "No relays enabled")
-            return
-        }
-        val target = maxRelays.coerceAtMost(poolUrls.size)
-        targetCount.set(target)
-
-        // Use Rust health-weighted diverse operator subset selection.
-        val pickedJson = NativeCryptoBridge.poolPickSubsetJson("nostr", target)
-        val pickedUrls = runCatching {
-            json.parseToJsonElement(pickedJson).jsonArray
-                .mapNotNull { it.jsonObject["address"]?.jsonPrimitive?.content?.trim() }
-                .filter { it.startsWith("wss://") }
-        }.getOrDefault(emptyList())
-        val chosen = if (pickedUrls.isNotEmpty()) pickedUrls.take(target) else poolUrls.take(target)
-
-        sockets.keys.filter { it !in chosen }.forEach { url ->
-            sockets.remove(url)?.close(1000, "rotation")
-        }
-        onStatusChanged(sockets.size, target, medianLatency(), if (sockets.isEmpty()) "Connecting…" else "Connected (${sockets.size}/$target relays)")
-        chosen.forEach { url ->
-            if (!sockets.containsKey(url)) connectRelay(url)
-        }
+        isStopped.set(false)
+        updatePool(instances, maxRelays)
     }
 
+    /**
+     * Updates the candidate relay pool without tearing down or rotating healthy
+     * already-open connections. Only closes relays that were explicitly removed
+     * or disabled by the user, and tops up only if under target.
+     */
+    fun updatePool(instances: List<InstanceEntry>, maxRelays: Int = targetCount.get().coerceAtLeast(3)) {
+        val enabledRelays = instances.filter { it.enabled && it.kind == "nostr" && it.address.startsWith("wss://") }
+        enabledRelays.forEach { idByUrl[it.address.trim()] = it.id }
+        val newUrls = enabledRelays.map { it.address.trim() }.distinct()
+        poolUrls = newUrls
+        val newUrlSet = newUrls.toSet()
+        seenDiscoveredRelays.addAll(newUrls.take(200))
+
+        if (newUrls.isEmpty()) {
+            closeAllSockets("disabled")
+            emitStatus()
+            return
+        }
+        val target = maxRelays.coerceAtMost(newUrls.size)
+        targetCount.set(target)
+
+        // Close ONLY relays no longer in the enabled pool.
+        openSockets.keys.filter { it !in newUrlSet }.forEach { url ->
+            latencies.remove(url)
+            openSockets.remove(url)?.close(1000, "removed")
+        }
+        pendingSockets.keys.filter { it !in newUrlSet }.forEach { url ->
+            pendingSockets.remove(url)?.close(1000, "removed")
+        }
+
+        if (isStopped.get()) return
+
+        val inUseCount = (openSockets.keys + pendingSockets.keys).size
+        val needed = target - inUseCount
+        if (needed > 0) {
+            val now = System.currentTimeMillis()
+            val pickedJson = NativeCryptoBridge.poolPickSubsetJson("nostr", target + 2)
+            val pickedUrls = runCatching {
+                json.parseToJsonElement(pickedJson).jsonArray
+                    .mapNotNull { it.jsonObject["address"]?.jsonPrimitive?.content?.trim() }
+                    .filter { it.startsWith("wss://") && it in newUrlSet }
+            }.getOrDefault(emptyList())
+            val candidates = (pickedUrls + newUrls)
+                .distinct()
+                .filter { it !in openSockets && it !in pendingSockets }
+                .filter { (failedUrlCooldowns[it] ?: 0L) <= now }
+            candidates.take(needed).forEach { connectRelay(it) }
+        }
+        emitStatus()
+    }
+
+    internal fun trackedRelayCount(): Int = (openSockets.keys + pendingSockets.keys).size
+
+    internal fun seenRelayCount(): Int = seenDiscoveredRelays.size
+
     private fun connectRelay(url: String) {
+        if (isStopped.get() || openSockets.containsKey(url) || pendingSockets.containsKey(url)) return
         val startedNs = System.nanoTime()
         val req = Request.Builder().url(url).build()
         val ws = client.newWebSocket(
             req,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
+                    pendingSockets.remove(url, webSocket)
+                    if (isStopped.get() || url !in poolUrls) {
+                        webSocket.close(1000, "stopped")
+                        return
+                    }
+                    failedUrlCooldowns.remove(url)
                     val rtt = ((System.nanoTime() - startedNs) / 1_000_000L).toInt().coerceAtLeast(1)
                     latencies[url] = rtt
-                    sockets[url] = webSocket
+                    openSockets[url] = webSocket
                     idByUrl[url]?.let { id ->
                         NativeCryptoBridge.poolRecordOutcome(id, true, rtt, 256L, System.currentTimeMillis() / 1000L)
                     }
@@ -159,31 +209,46 @@ class NostrRelayTransport(
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    sockets.remove(url)
+                    val wasTracked = openSockets.remove(url, webSocket) || pendingSockets.remove(url, webSocket)
                     latencies.remove(url)
+                    if (!wasTracked || isStopped.get()) return
+
+                    val now = System.currentTimeMillis()
+                    failedUrlCooldowns[url] = now + 60_000L
                     idByUrl[url]?.let { id ->
-                        NativeCryptoBridge.poolRecordOutcome(id, false, 0, 0L, System.currentTimeMillis() / 1000L)
+                        NativeCryptoBridge.poolRecordOutcome(id, false, 0, 0L, now / 1000L)
                     }
                     val isDns = t is UnknownHostException
                     val isTls = t is SSLException
                     val isTcp = !isDns && !isTls
-                    onFailureSignal(isDns, isTls, isTcp)
+                    if (openSockets.isEmpty()) {
+                        onFailureSignal(isDns, isTls, isTcp)
+                    }
                     emitStatus()
-                    // Try next fallback relay from pool if available.
-                    val replacement = poolUrls.firstOrNull { !sockets.containsKey(it) && it != url }
-                    if (replacement != null && sockets.size < targetCount.get()) {
-                        connectRelay(replacement)
+
+                    // Rate-limited single fallback replacement (max 1 per 5s, respects 60s URL cooldown).
+                    val lastRep = lastFailureReplaceMs.get()
+                    if ((openSockets.keys + pendingSockets.keys).size < targetCount.get() && now - lastRep >= 5_000L) {
+                        if (lastFailureReplaceMs.compareAndSet(lastRep, now)) {
+                            val replacement = poolUrls.firstOrNull {
+                                it != url && !openSockets.containsKey(it) && !pendingSockets.containsKey(it) &&
+                                    (failedUrlCooldowns[it] ?: 0L) <= now
+                            }
+                            if (replacement != null) connectRelay(replacement)
+                        }
                     }
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    sockets.remove(url)
+                    val wasTracked = openSockets.remove(url, webSocket) || pendingSockets.remove(url, webSocket)
                     latencies.remove(url)
-                    emitStatus()
+                    if (wasTracked && !isStopped.get() && code != 1000) {
+                        emitStatus()
+                    }
                 }
             },
         )
-        sockets[url] = ws
+        pendingSockets[url] = ws
     }
 
     private fun subscribeDiscovery(ws: WebSocket) {
@@ -231,7 +296,7 @@ class NostrRelayTransport(
     }
 
     private fun refreshInboxSubscriptions() {
-        sockets.values.forEach { subscribeInbox(it) }
+        openSockets.values.forEach { subscribeInbox(it) }
     }
 
     fun publishPresence(
@@ -243,7 +308,7 @@ class NostrRelayTransport(
         mlsKeyPackageB64: String = "",
         friendTagsEncMap: Map<String, String> = emptyMap(),
     ) {
-        if (localSeedHex.length != 64 || sockets.isEmpty()) return
+        if (localSeedHex.length != 64 || openSockets.isEmpty()) return
         val content = buildJsonObject {
             put("name", displayName)
             put("fp", fp)
@@ -278,7 +343,7 @@ class NostrRelayTransport(
     }
 
     fun publishEncryptedEnvelope(targetTopic: String, msgId: String, envelopeJson: String): Boolean {
-        if (localSeedHex.length != 64 || sockets.isEmpty()) return false
+        if (localSeedHex.length != 64 || openSockets.isEmpty()) return false
         val tagsJson = buildJsonArray {
             addJsonArray { add("d"); add(msgId) }
             addJsonArray { add("t"); add(targetTopic) }
@@ -303,14 +368,14 @@ class NostrRelayTransport(
         }
         val frame = "[\"EVENT\",$signedEventJson]"
         var sent = 0
-        sockets.values.forEach { ws ->
+        openSockets.values.forEach { ws ->
             if (ws.send(frame)) sent += 1
         }
         return sent > 0
     }
 
     fun sendNegentropySync(subId: String, filterTopic: String, initHex: String): Boolean {
-        if (sockets.isEmpty() || initHex.isBlank()) return false
+        if (openSockets.isEmpty() || initHex.isBlank()) return false
         val frame = buildJsonArray {
             add("NEG-OPEN")
             add(subId)
@@ -323,7 +388,7 @@ class NostrRelayTransport(
             add(initHex)
         }.toString()
         var sent = 0
-        sockets.values.forEach { if (it.send(frame)) sent += 1 }
+        openSockets.values.forEach { if (it.send(frame)) sent += 1 }
         return sent > 0
     }
 
@@ -371,7 +436,11 @@ class NostrRelayTransport(
                         val tagName = row.getOrNull(0)?.jsonPrimitive?.content
                         if (tagName == "r" || (kind == 30166 && tagName == "d")) {
                             val url = row.getOrNull(1)?.jsonPrimitive?.content?.trim().orEmpty()
-                            if (url.startsWith("wss://") && url.length in 10..128) {
+                            if (url.startsWith("wss://") && url.length in 10..128 &&
+                                seenDiscoveredRelays.size < 200 &&
+                                url !in poolUrls &&
+                                seenDiscoveredRelays.add(url)
+                            ) {
                                 onDiscoveredRelayUrl(url)
                             }
                         }
@@ -396,7 +465,7 @@ class NostrRelayTransport(
         }
     }
 
-    fun connectedCount(): Int = latencies.size
+    fun connectedCount(): Int = openSockets.size
 
     private fun medianLatency(): Int {
         val vals = latencies.values.sorted()
@@ -404,20 +473,34 @@ class NostrRelayTransport(
     }
 
     private fun emitStatus() {
-        val connected = latencies.size
+        val connected = openSockets.size
         val target = targetCount.get().coerceAtLeast(1)
         val note = when {
             connected > 0 -> "Connected ($connected/$target relays)"
             poolUrls.isEmpty() -> "No relays enabled"
+            pendingSockets.isNotEmpty() -> "Connecting…"
             else -> "Offline / retrying"
         }
-        onStatusChanged(connected, target, medianLatency(), note)
+        val key = connected to note
+        if (lastEmittedStatus.getAndSet(key) != key) {
+            onStatusChanged(connected, target, medianLatency(), note)
+        }
+    }
+
+    private fun closeAllSockets(reason: String) {
+        val open = openSockets.values.toList()
+        val pending = pendingSockets.values.toList()
+        openSockets.clear()
+        pendingSockets.clear()
+        latencies.clear()
+        pendingEventMsgIds.clear()
+        open.forEach { runCatching { it.close(1000, reason) } }
+        pending.forEach { runCatching { it.close(1000, reason) } }
     }
 
     fun stop() {
-        sockets.values.forEach { runCatching { it.close(1000, "stop") } }
-        sockets.clear()
-        latencies.clear()
-        pendingEventMsgIds.clear()
+        isStopped.set(true)
+        closeAllSockets("stop")
+        lastEmittedStatus.set(null)
     }
 }

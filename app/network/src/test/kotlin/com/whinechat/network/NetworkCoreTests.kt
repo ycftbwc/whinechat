@@ -201,4 +201,75 @@ class NetworkCoreTests {
         )
         assertEquals("Jazz", related.first())
     }
+
+    @Test
+    fun btTrackerParsesIpv4Ipv6DictAndWebTorrentJson() {
+        // Compact IPv4 5:peers
+        val v4 = byteArrayOf(198.toByte(), 51, 100, 12, (6881 ushr 8).toByte(), (6881 and 0xFF).toByte())
+        val bodyV4 = "d8:intervali60e5:peers6:".toByteArray(Charsets.ISO_8859_1) + v4 + "e".toByteArray(Charsets.ISO_8859_1)
+        assertEquals(listOf("198.51.100.12" to 6881), BtTrackerRendezvous.parseHttpCompactPeers(bodyV4))
+
+        // Compact IPv6 6:peers6 (18 bytes: 2001:db8::1 port 4001)
+        val v6 = ByteArray(18).apply {
+            this[0] = 0x20; this[1] = 0x01; this[2] = 0x0d; this[3] = 0xb8.toByte()
+            this[15] = 0x01
+            this[16] = (4001 ushr 8).toByte(); this[17] = (4001 and 0xFF).toByte()
+        }
+        val bodyV6 = "d8:intervali60e6:peers618:".toByteArray(Charsets.ISO_8859_1) + v6 + "e".toByteArray(Charsets.ISO_8859_1)
+        val parsedV6 = BtTrackerRendezvous.parseHttpCompactPeersV6(bodyV6)
+        assertEquals(1, parsedV6.size)
+        assertEquals(4001, parsedV6[0].second)
+        assertTrue(parsedV6[0].first.startsWith("[2001:db8:"))
+
+        // Dict peer list
+        val dictBody = "d5:peersld2:ip13:203.0.113.1004:porti4005eeee".toByteArray(Charsets.ISO_8859_1)
+        assertEquals(listOf("203.0.113.100" to 4005), BtTrackerRendezvous.parseHttpDictPeers(dictBody))
+
+        // WebTorrent announce JSON & offer/peers response parsing
+        val annJson = BtTrackerRendezvous.buildWebTorrentAnnounceJson("aa".repeat(20), sdpOffer = "v=0\r\n")
+        assertTrue(annJson.contains("\"action\":\"announce\""))
+        assertTrue(annJson.contains("\"offers\""))
+
+        var gotOffer = ""
+        val endpoints = mutableListOf<Pair<String, Int>>()
+        val wtResp = """{"peer_id":"peer123","offer":{"type":"offer","sdp":"v=0\r\n"},"peers":[{"ip":"192.0.2.9","port":5001}]}"""
+        assertTrue(
+            BtTrackerRendezvous.parseWebTorrentResponse(
+                wtResp,
+                onWebRtcOffer = { gotOffer = it },
+                onPeerEndpoint = { h, p -> endpoints += h to p },
+            ),
+        )
+        assertTrue(gotOffer.contains("webrtc_offer"))
+        assertEquals(listOf("192.0.2.9" to 5001), endpoints)
+    }
+
+    @Test
+    fun nostrUpdatePoolDeduplicatesAndDoesNotChurnTrackedRelays() {
+        val statuses = mutableListOf<String>()
+        val transport = NostrRelayTransport(
+            onPeerDiscovered = { _, _ -> },
+            onIncomingCipherEnvelope = {},
+            onRelayAcceptedEvent = { _, _ -> },
+            onStatusChanged = { _, _, _, note -> statuses += note },
+        )
+        try {
+            val base = listOf(
+                com.whinechat.model.InstanceEntry("n1", "nostr", "wss://relay1.invalid", "op1", true, 0.5f, 0, false),
+                com.whinechat.model.InstanceEntry("n2", "nostr", "wss://relay2.invalid", "op2", true, 0.5f, 0, false),
+                com.whinechat.model.InstanceEntry("n3", "nostr", "wss://relay3.invalid", "op3", true, 0.5f, 0, false),
+            )
+            transport.updatePool(base, maxRelays = 3)
+            val expanded = base + com.whinechat.model.InstanceEntry("n4", "nostr", "wss://relay4.invalid", "op4", true, 0.5f, 0, false)
+            repeat(5) {
+                transport.updatePool(expanded, maxRelays = 3)
+            }
+            assertTrue(transport.trackedRelayCount() <= 3)
+            assertTrue(transport.seenRelayCount() >= 4)
+            // Status callback must be deduplicated across repeated no-op pool updates.
+            assertEquals(1, statuses.count { it == "Connecting…" })
+        } finally {
+            transport.stop()
+        }
+    }
 }

@@ -15,7 +15,10 @@ import urllib.request
 TIMEOUT = 4.0
 
 SOURCES = {
-    "trackers": "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt",
+    "trackers_udp": "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt",
+    "trackers_https": "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_all_https.txt",
+    "trackers_http": "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_all_http.txt",
+    "trackers_ws": "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_all_ws.txt",
     "stun": "https://raw.githubusercontent.com/pradt2/always-online-stun/master/valid_hosts.txt",
     "nostr_api": "https://nostr-relays.com/download?set=directory&format=txt&status=online",
     "ygg_us": "https://raw.githubusercontent.com/yggdrasil-network/public-peers/master/north-america/united-states.md",
@@ -56,6 +59,21 @@ def probe_https(url: str) -> bool:
             return 200 <= r.status < 500
     except urllib.error.HTTPError as e:
         return 200 <= e.code < 500
+    except Exception:
+        return False
+
+def probe_udp_tracker(url: str) -> bool:
+    try:
+        hp = url.split("://", 1)[1].split("/", 1)[0]
+        host, port_s = hp.rsplit(":", 1)
+        tx = b"\x00\x00\x03\x09"
+        pkt = b"\x00\x00\x04\x17\x27\x10\x19\x80\x00\x00\x00\x00" + tx
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(TIMEOUT)
+        s.sendto(pkt, (host, int(port_s)))
+        data, _ = s.recvfrom(64)
+        s.close()
+        return len(data) >= 16 and data[:8] == b"\x00\x00\x00\x00" + tx
     except Exception:
         return False
 
@@ -113,16 +131,60 @@ def main() -> int:
         print("STUN fetch failed:", e, file=sys.stderr)
         counts["stun"] = 0
 
-    # 3. BitTorrent Trackers (ngosang/trackerslist).
+    # 3. BitTorrent Trackers across all 4 schemes (ngosang/trackerslist, live-probed).
+    tracker_counts = {"udp": 0, "https": 0, "http": 0, "wss": 0}
+    seen_tr = set()
     try:
-        raw_tr = [l.strip() for l in fetch_text(SOURCES["trackers"]).splitlines() if l.strip().startswith(("udp://", "http://", "https://", "ws://", "wss://"))][:30]
-        for t in raw_tr:
-            host = t.split("://", 1)[1].split("/", 1)[0].split(":")[0]
-            entries.append({"id": f"tracker:{host}:{t[:5]}", "kind": "bt_tracker", "address": t, "operator": host, "country": "GLOBAL"})
-        counts["bt_tracker"] = len(raw_tr)
+        def add_trackers(urls, scheme_key, limit):
+            for t in urls:
+                if t in seen_tr or tracker_counts[scheme_key] >= limit:
+                    continue
+                seen_tr.add(t)
+                host = t.split("://", 1)[1].split("/", 1)[0].split(":")[0]
+                entries.append({"id": f"tracker:{host}:{scheme_key}", "kind": "bt_tracker", "address": t, "operator": host, "country": "GLOBAL"})
+                tracker_counts[scheme_key] += 1
+
+        raw_udp = [l.strip() for l in fetch_text(SOURCES["trackers_udp"]).splitlines() if l.strip().startswith("udp://")][:35]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=12) as ex:
+            live_udp = [u for u, ok in zip(raw_udp, ex.map(probe_udp_tracker, raw_udp)) if ok]
+        add_trackers(live_udp, "udp", 20)
+
+        try:
+            raw_https = [l.strip() for l in fetch_text(SOURCES["trackers_https"]).splitlines() if l.strip().startswith("https://")][:25]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=12) as ex:
+                live_https = [u for u, ok in zip(raw_https, ex.map(probe_https, raw_https)) if ok]
+            add_trackers(live_https, "https", 10)
+        except Exception as e:
+            print("HTTPS tracker note:", e, file=sys.stderr)
+
+        try:
+            raw_http = [l.strip() for l in fetch_text(SOURCES["trackers_http"]).splitlines() if l.strip().startswith("http://")][:20]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=12) as ex:
+                live_http = [u for u, ok in zip(raw_http, ex.map(probe_https, raw_http)) if ok]
+            add_trackers(live_http, "http", 5)
+        except Exception as e:
+            print("HTTP tracker note:", e, file=sys.stderr)
+
+        try:
+            raw_ws = [l.strip() for l in fetch_text(SOURCES["trackers_ws"]).splitlines() if l.strip().startswith("wss://")][:20]
+            def check_ws(u: str) -> bool:
+                host_port = u[6:].split("/", 1)[0]
+                if ":" in host_port and not host_port.startswith("["):
+                    h, ps = host_port.rsplit(":", 1)
+                    return probe_tls(h, int(ps))
+                return probe_tls(host_port, 443)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=12) as ex:
+                live_ws = [u for u, ok in zip(raw_ws, ex.map(check_ws, raw_ws)) if ok]
+            add_trackers(live_ws, "wss", 5)
+        except Exception as e:
+            print("WSS tracker note:", e, file=sys.stderr)
+
+        counts["bt_tracker"] = sum(tracker_counts.values())
+        counts["bt_tracker_schemes"] = tracker_counts
     except Exception as e:
         print("Tracker fetch failed:", e, file=sys.stderr)
         counts["bt_tracker"] = 0
+        counts["bt_tracker_schemes"] = tracker_counts
 
     # 4. Nostr WSS relays (live TLS 443 probe).
     try:
@@ -250,6 +312,8 @@ def main() -> int:
     }
     pathlib.Path("core/data/instances.json").write_text(json.dumps(out_json, indent=2) + "\n", encoding="utf-8")
 
+    tr_sc = counts.get("bt_tracker_schemes", {})
+    tr_label = f"UDP {tr_sc.get('udp',0)} / HTTPS {tr_sc.get('https',0)} / HTTP {tr_sc.get('http',0)} / WSS {tr_sc.get('wss',0)}"
     md = [
         "# Public Infrastructure & Instance Lists",
         "",
@@ -261,7 +325,7 @@ def main() -> int:
         "|---|---|---|",
         f"| BitTorrent Mainline DHT | {counts.get('mainline_dht', 0)} | Official canonical routers (DNS verified) |",
         f"| STUN (non-Google-first) | {counts.get('stun', 0)} | `pradt2/always-online-stun` (UDP Binding probed) |",
-        f"| BitTorrent Trackers | {counts.get('bt_tracker', 0)} | `ngosang/trackerslist` |",
+        f"| BitTorrent Trackers ({tr_label}) | {counts.get('bt_tracker', 0)} | `ngosang/trackerslist` (live-probed UDP/HTTPS/HTTP/WSS) |",
         f"| Nostr Relays (WSS) | {counts.get('nostr', 0)} | `nostr-relays.com` (TLS 443 probed) |",
         f"| libp2p / IPFS Bootstrap | {counts.get('libp2p', 0)} | `ipfs/kubo` `fallbacks.go` |",
         f"| Yggdrasil Public Peers | {counts.get('yggdrasil', 0)} | `yggdrasil-network/public-peers` (TCP probed) |",

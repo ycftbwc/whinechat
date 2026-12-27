@@ -23,6 +23,7 @@ class PassiveSignalReader(private val context: Context) {
         }
         val primaryLocale = locales.firstOrNull() ?: Locale.getDefault()
         val langTag = primaryLocale.getDisplayLanguage(Locale.ENGLISH).ifBlank { primaryLocale.language }
+        val countryName = primaryLocale.getDisplayCountry(Locale.ENGLISH).trim()
         val tz = TimeZone.getDefault().id
         val tzRegion = tz.substringBefore('/', missingDelimiterValue = tz)
 
@@ -44,6 +45,16 @@ class PassiveSignalReader(private val context: Context) {
                 suggestedTag = null,
             ),
         )
+        if (countryName.isNotBlank()) {
+            items += PassiveSignalItem(
+                key = "country_region",
+                title = "Device region",
+                detectedValue = countryName,
+                explanation = "Country from your locale settings (never GPS).",
+                enabled = existingEnabled["country_region"] ?: false,
+                suggestedTag = countryName,
+            )
+        }
         if (locales.size > 1) {
             val secondary = locales[1].getDisplayLanguage(Locale.ENGLISH)
             items += PassiveSignalItem(

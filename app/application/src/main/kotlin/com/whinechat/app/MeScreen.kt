@@ -417,21 +417,50 @@ fun MeScreen(
                 }
             }
             if (showDataWeRead) {
-                passiveSignals.forEach { sig ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("${sig.title}: ${sig.detectedValue}", style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                sig.explanation,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                val existingTagKeys = remember(tags) { tags.map { it.displayName.trim().lowercase() }.toSet() }
+                Column(verticalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm)) {
+                    passiveSignals.forEach { sig ->
+                        Column(verticalArrangement = Arrangement.spacedBy(ConstellationSpacing.Xs)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Md),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (sig.enabled) "${sig.title}: ${sig.detectedValue}" else sig.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                    Text(
+                                        text = if (sig.enabled) {
+                                            sig.explanation
+                                        } else {
+                                            "Paused — turn on to read locally and suggest a tag"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(checked = sig.enabled, onCheckedChange = { onToggleSignal(sig.key, it) })
+                            }
+                            if (sig.enabled) {
+                                sig.suggestedTag?.takeIf { it.isNotBlank() }?.let { suggested ->
+                                    if (suggested.trim().lowercase() in existingTagKeys) {
+                                        Text(
+                                            text = "Already in your interests",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    } else {
+                                        TagPill(
+                                            label = "Add \"$suggested\"",
+                                            leadingIcon = ConstellationIcons.Add,
+                                            onClick = { onAddTag(suggested) },
+                                        )
+                                    }
+                                }
+                            }
                         }
-                        Switch(checked = sig.enabled, onCheckedChange = { onToggleSignal(sig.key, it) })
                     }
                 }
             }

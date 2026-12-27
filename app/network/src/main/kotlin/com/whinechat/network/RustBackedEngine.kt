@@ -55,7 +55,9 @@ import java.security.MessageDigest
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 private data class QueuedOutboxItem(
     val msgId: String,
@@ -150,6 +152,11 @@ class RustBackedEngine(
     private val dnsFailures = AtomicInteger(0)
     private val tcpDrops = AtomicInteger(0)
     private val tlsResets = AtomicInteger(0)
+    private val reachabilityInFlight = AtomicBoolean(false)
+    private val lastReachabilityMs = AtomicLong(0L)
+    private val lastPresencePublishMs = AtomicLong(0L)
+    private val lastConnectedBridges = AtomicInteger(0)
+    @Volatile private var lastInstancesSignature: Int = 0
 
     private val bleAdapter by lazy { context?.let { BleMeshPresenceAdapter(it) } }
     private val gattChannel by lazy {
@@ -301,6 +308,7 @@ class RustBackedEngine(
                 }
             },
             onStatusChanged = { connected, _, latencyMs, note ->
+                val prev = lastConnectedBridges.getAndSet(connected)
                 updateTransport("nostr", connected > 0, latencyMs, note)
                 _snapshot.update { it.copy(internetBridgesKnown = connected) }
                 if (connected > 0 && !ghostModeActive && forcedTransport != ForcedTransportMode.LOCAL_ONLY) {
@@ -308,8 +316,11 @@ class RustBackedEngine(
                     tlsResets.set(0)
                     tcpDrops.set(0)
                     updateEscalation(allEgressDead = false)
+                    val now = System.currentTimeMillis()
+                    val prevPub = lastPresencePublishMs.get()
+                    val shouldPublish = (prev == 0 || now - prevPub >= 60_000L)
                     val me = localProfile
-                    if (me != null) {
+                    if (shouldPublish && me != null && lastPresencePublishMs.compareAndSet(prevPub, now)) {
                         nostrTransport.publishPresence(
                             displayName = me.displayName,
                             fp = me.shortFingerprint,
@@ -479,15 +490,7 @@ class RustBackedEngine(
         scope.launch {
             runCatching { refreshReachability() }
             if (StunReachabilityProber.hasActiveInternet(ctx) && forcedTransport != ForcedTransportMode.LOCAL_ONLY) {
-                runCatching { nostrTransport.start(activeInstances) }
-                runCatching { probeSecondaryTransports() }
-                runCatching { pollInternetMailboxes() }
-                runCatching { pollPairedNodeHealth() }
                 runCatching { bridgeBlePoolToInternet() }
-                runCatching { updateEscalation(allEgressDead = false) }
-                recomputePlainStatus()
-            } else {
-                updateEscalation(allEgressDead = !StunReachabilityProber.hasActiveInternet(ctx))
             }
         }
     }
@@ -527,6 +530,9 @@ class RustBackedEngine(
             infoHashHex = rndTopic,
             listenPort = listenPort,
             onDiscoveredPeerEndpoint = helloDiscovered,
+            onWebRtcOfferReceived = { offerJson ->
+                handleIncomingEnvelope(offerJson, "WebTorrent WSS")
+            },
         )
         updateTransport("bt_tracker", tr.working, tr.latencyMs, tr.note)
 
@@ -882,6 +888,7 @@ class RustBackedEngine(
     }
 
     private fun recordFailureSignal(isDns: Boolean, isTls: Boolean, isTcp: Boolean) {
+        if (nostrTransport.connectedCount() > 0) return
         if (isDns) dnsFailures.incrementAndGet()
         if (isTls) tlsResets.incrementAndGet()
         if (isTcp) tcpDrops.incrementAndGet()
@@ -1400,58 +1407,64 @@ class RustBackedEngine(
             fallback.refreshReachability()
             return
         }
-        if (activeInstances.isEmpty()) {
-            activeInstances = BundledInstancesLoader.loadFromAssets(ctx)
-            syncInstancesToRustPool(activeInstances)
-        }
-        _snapshot.update { it.copy(missingPermissions = runCatching { missingConnectivityLabels(ctx) }.getOrDefault(emptyList())) }
-        val result = StunReachabilityProber.probe(ctx, activeInstances)
-
-        // Attempt genuine dial-back checks via any paired nodes.
-        var dialbackHits = 0
-        val extHost = result.externalAddress.substringBefore(':')
-        val myPort = directTcp.listeningPort.takeIf { it > 0 } ?: 4001
-        if (extHost.isNotBlank() && pairedNodeEndpoints.isNotEmpty()) {
-            pairedNodeEndpoints.values.take(2).forEach { (h, p) ->
-                if (directTcp.checkDialback(h, p, extHost, myPort)) dialbackHits += 1
+        if (!reachabilityInFlight.compareAndSet(false, true)) return
+        lastReachabilityMs.set(System.currentTimeMillis())
+        try {
+            if (activeInstances.isEmpty()) {
+                activeInstances = BundledInstancesLoader.loadFromAssets(ctx)
+                syncInstancesToRustPool(activeInstances)
             }
-        }
-        val finalReach = if (dialbackHits >= 2) ReachabilityClass.PUBLIC_IPV4 else result.reachability
+            _snapshot.update { it.copy(missingPermissions = runCatching { missingConnectivityLabels(ctx) }.getOrDefault(emptyList())) }
+            val result = StunReachabilityProber.probe(ctx, activeInstances)
 
-        updateTransport("stun", result.working, result.medianLatencyMs, result.statusNote)
-        if (result.working) {
-            dnsFailures.set(0)
-            tlsResets.set(0)
-            tcpDrops.set(0)
-        }
-        _snapshot.update {
-            it.copy(
-                isOnline = result.online,
-                reachability = finalReach,
-                externalAddress = result.externalAddress,
-                gatewayIp = result.gatewayIp,
-                plainStatusSentence = result.summary,
-            )
-        }
-        // Automatically pause Android Full Node on cellular unless opted in.
-        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-        if (_snapshot.value.nodeTier == NodeTier.FULL_NODE && cm?.isActiveNetworkMetered == true && !allowMobileFullNode) {
-            downgradeToHelper()
-        }
+            // Attempt genuine dial-back checks via any paired nodes.
+            var dialbackHits = 0
+            val extHost = result.externalAddress.substringBefore(':')
+            val myPort = directTcp.listeningPort.takeIf { it > 0 } ?: 4001
+            if (extHost.isNotBlank() && pairedNodeEndpoints.isNotEmpty()) {
+                pairedNodeEndpoints.values.take(2).forEach { (h, p) ->
+                    if (directTcp.checkDialback(h, p, extHost, myPort)) dialbackHits += 1
+                }
+            }
+            val finalReach = if (dialbackHits >= 2) ReachabilityClass.PUBLIC_IPV4 else result.reachability
 
-        if (result.online && forcedTransport != ForcedTransportMode.LOCAL_ONLY) {
-            if (nostrTransport.connectedCount() == 0) nostrTransport.start(activeInstances)
-            probeSecondaryTransports()
-            pollInternetMailboxes()
-            pollPairedNodeHealth()
-            updateEscalation(allEgressDead = false)
-        } else {
-            nostrTransport.stop()
-            val reason = if (forcedTransport == ForcedTransportMode.LOCAL_ONLY) "Paused (Local only)" else "Offline"
-            listOf("nostr", "dht", "bt_tracker", "ntfy", "mqtt", "yggdrasil").forEach { updateTransport(it, false, 0, reason) }
-            updateEscalation(allEgressDead = !result.online)
+            updateTransport("stun", result.working, result.medianLatencyMs, result.statusNote)
+            if (result.working) {
+                dnsFailures.set(0)
+                tlsResets.set(0)
+                tcpDrops.set(0)
+            }
+            _snapshot.update {
+                it.copy(
+                    isOnline = result.online,
+                    reachability = finalReach,
+                    externalAddress = result.externalAddress,
+                    gatewayIp = result.gatewayIp,
+                    plainStatusSentence = result.summary,
+                )
+            }
+            // Automatically pause Android Full Node on cellular unless opted in.
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            if (_snapshot.value.nodeTier == NodeTier.FULL_NODE && cm?.isActiveNetworkMetered == true && !allowMobileFullNode) {
+                downgradeToHelper()
+            }
+
+            if (result.online && forcedTransport != ForcedTransportMode.LOCAL_ONLY) {
+                nostrTransport.updatePool(activeInstances)
+                probeSecondaryTransports()
+                pollInternetMailboxes()
+                pollPairedNodeHealth()
+                updateEscalation(allEgressDead = false)
+            } else {
+                nostrTransport.stop()
+                val reason = if (forcedTransport == ForcedTransportMode.LOCAL_ONLY) "Paused (Local only)" else "Offline"
+                listOf("nostr", "dht", "bt_tracker", "ntfy", "mqtt", "yggdrasil").forEach { updateTransport(it, false, 0, reason) }
+                updateEscalation(allEgressDead = !result.online)
+            }
+            recomputePlainStatus()
+        } finally {
+            reachabilityInFlight.set(false)
         }
-        recomputePlainStatus()
     }
 
     private fun updateEscalation(allEgressDead: Boolean) {
@@ -2422,12 +2435,14 @@ class RustBackedEngine(
             fallback.syncInstances(entries)
             return
         }
-        if (entries.isNotEmpty()) {
-            activeInstances = entries
-            syncInstancesToRustPool(entries)
-            if (StunReachabilityProber.hasActiveInternet(context) && forcedTransport != ForcedTransportMode.LOCAL_ONLY) {
-                nostrTransport.start(activeInstances)
-            }
+        if (entries.isEmpty()) return
+        val sig = entries.map { Triple(it.id, it.address, it.enabled) }.hashCode()
+        if (sig == lastInstancesSignature) return
+        lastInstancesSignature = sig
+        activeInstances = entries
+        syncInstancesToRustPool(entries)
+        if (StunReachabilityProber.hasActiveInternet(context) && forcedTransport != ForcedTransportMode.LOCAL_ONLY) {
+            nostrTransport.updatePool(activeInstances)
         }
     }
 
@@ -2469,6 +2484,8 @@ class RustBackedEngine(
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                val now = System.currentTimeMillis()
+                if (reachabilityInFlight.get() || now - lastReachabilityMs.get() < 5_000L) return
                 scope.launch {
                     runCatching { refreshReachability() }
                     runCatching { triggerImmediateOutboxRetry() }
@@ -2477,6 +2494,10 @@ class RustBackedEngine(
             }
 
             override fun onLost(network: Network) {
+                // Ignore loss of a secondary/VPN interface when another active internet network remains.
+                if (StunReachabilityProber.hasActiveInternet(ctx)) return
+                val now = System.currentTimeMillis()
+                if (reachabilityInFlight.get() || now - lastReachabilityMs.get() < 5_000L) return
                 scope.launch { runCatching { refreshReachability() } }
             }
         }

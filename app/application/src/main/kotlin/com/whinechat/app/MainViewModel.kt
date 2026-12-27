@@ -172,6 +172,8 @@ class MainViewModel(
     private val _nodeHealth = MutableStateFlow<Map<String, Triple<Boolean, Int, Int>>>(emptyMap())
     val nodeHealth: StateFlow<Map<String, Triple<Boolean, Int, Int>>> = _nodeHealth.asStateFlow()
 
+    private val knownInstanceIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     init {
         identityRepo.argon2Hasher = { pw, salt -> NativeCryptoBridge.argon2idHashHex(pw, salt) }
         (engine as? RustBackedEngine)?.let { re ->
@@ -189,11 +191,13 @@ class MainViewModel(
                 viewModelScope.launch { identityRepo.saveUnifiedPushEndpoint(url) }
             }
             re.onDiscoveredInstance = { kind, address ->
-                viewModelScope.launch {
-                    val id = "$kind:${address.substringAfter("://").substringBefore('/')}"
-                    db.instanceDao().upsert(
-                        InstanceEntity(id, kind, address, "NIP-65 learned", true, 0.5f, 0, false),
-                    )
+                val id = "$kind:${address.substringAfter("://").substringBefore('/')}"
+                if (knownInstanceIds.size < 300 && knownInstanceIds.add(id)) {
+                    viewModelScope.launch {
+                        db.instanceDao().upsert(
+                            InstanceEntity(id, kind, address, "NIP-65/66 learned", true, 0.5f, 0, false),
+                        )
+                    }
                 }
             }
             re.onDeviceSyncReceived = { syncJson ->
@@ -216,6 +220,7 @@ class MainViewModel(
         }
         viewModelScope.launch {
             seedBundledInstancesIfEmpty()
+            db.instanceDao().observeAll().first().forEach { knownInstanceIds.add(it.id) }
             (engine as? RustBackedEngine)?.let { re ->
                 re.loadPersistedRatchetSessions(identityRepo.loadRatchetSessions())
                 re.loadPairedNodes(identityRepo.loadPairedNodes())
@@ -682,7 +687,15 @@ class MainViewModel(
     }
 
     fun togglePassiveSignal(key: String, enabled: Boolean) {
-        viewModelScope.launch { db.passiveSignalDao().setEnabled(key, enabled) }
+        viewModelScope.launch {
+            db.passiveSignalDao().setEnabled(key, enabled)
+            val label = passiveSignals.value.firstOrNull { it.key == key }?.title ?: key
+            _statusBanner.value = if (enabled) {
+                "Enabled local reading for $label."
+            } else {
+                "Paused $label."
+            }
+        }
     }
 
     fun importTagsFromText(raw: String) {
@@ -1121,7 +1134,8 @@ class MainViewModel(
     }
 
     private suspend fun refreshPassiveSignals() {
-        val detected = signalReader.readPermissionFreeSignals()
+        val existing = db.passiveSignalDao().observeAll().first().associate { it.key to it.enabled }
+        val detected = signalReader.readPermissionFreeSignals(existing)
         db.passiveSignalDao().upsertAll(
             detected.map {
                 PassiveSignalEntity(it.key, it.title, it.detectedValue, it.explanation, it.enabled, it.suggestedTag)

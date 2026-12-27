@@ -45,8 +45,9 @@ pub use embedded_tor::{
 pub use escalation::{classify_blocking, BlockingClass, EscalationController, FailureSignals};
 pub use libp2p_overlay::{build_overlay_swarm, OverlayConfig, WhineChatBehaviour, WhineChatBehaviourEvent};
 pub use pex_lsd::{
-    encode_lsd_announce, lsd_announce_topic, lsd_poll_peers_json, lsd_start, lsd_stop,
-    parse_lsd_announce, pex_decode_compact, pex_encode_compact,
+    encode_lsd_announce, encode_lsd_announce_v6, lsd_announce_topic, lsd_poll_peers_json,
+    lsd_start, lsd_stop, parse_lsd_announce, pex_decode_compact, pex_decode_compact_dual,
+    pex_encode_compact, pex_encode_compact_dual, PexCompactDelta, LSD_MULTICAST_V6,
 };
 pub use pool::{InstancePool, PublicInstance};
 pub use reticulum::{

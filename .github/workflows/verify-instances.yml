@@ -16,19 +16,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Fetch official directories and live-probe instances
-        run: python3 scripts/verify_instances.py --strict
+        run: |
+          python3 scripts/verify_instances.py --strict
+          cp core/data/instances.json app/network/src/main/assets/instances.json
       - name: Upload verified instance snapshot
         uses: actions/upload-artifact@v4
         with:
           name: verified-instances
           path: |
             core/data/instances.json
+            app/network/src/main/assets/instances.json
             docs/instances.md
       - name: Open PR with refreshed instance list
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if git diff --quiet core/data/instances.json docs/instances.md; then
+          if git diff --quiet core/data/instances.json app/network/src/main/assets/instances.json docs/instances.md; then
             echo "No instance list changes."
             exit 0
           fi
@@ -36,7 +39,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "$BRANCH"
-          git add core/data/instances.json docs/instances.md
+          git add core/data/instances.json app/network/src/main/assets/instances.json docs/instances.md
           git commit -m "chore(instances): refresh live-verified public carrier lists"
           git push -f -u origin "$BRANCH"
           gh pr create --title "Refresh public instance lists ($(date -u +%Y-%m-%d))" --body "Automated weekly liveness check from official directories." || echo "NOTE: Enable 'Allow GitHub Actions to create and approve pull requests' in repo Settings -> Actions -> General to auto-open PRs."

@@ -4,11 +4,13 @@ import android.os.Looper
 import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import com.whinechat.data.PassiveSignalReader
 import com.whinechat.data.WhineChatDatabase
 import com.whinechat.network.RustBackedEngine
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.koin.core.context.loadKoinModules
@@ -60,5 +62,27 @@ class MainActivityLaunchTest {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
         }
         testDb.close()
+    }
+
+    @Test
+    fun passiveSignalReaderPreservesEnabledFlagsAndIncludesRegion() {
+        val ctx = ApplicationProvider.getApplicationContext<WhineChatApp>()
+        val reader = PassiveSignalReader(ctx)
+        val initial = reader.readPermissionFreeSignals()
+        assertTrue(initial.any { it.key == "language_primary" })
+        assertTrue(initial.any { it.key == "timezone_region" })
+
+        val preserved = reader.readPermissionFreeSignals(
+            mapOf(
+                "language_primary" to true,
+                "timezone_region" to true,
+                "country_region" to true,
+            ),
+        )
+        assertTrue(preserved.first { it.key == "language_primary" }.enabled)
+        assertTrue(preserved.first { it.key == "timezone_region" }.enabled)
+        preserved.firstOrNull { it.key == "country_region" }?.let {
+            assertTrue(it.enabled)
+        }
     }
 }

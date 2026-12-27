@@ -46,7 +46,15 @@ if echo "$CRASHES" | grep -qE "FATAL EXCEPTION|com\.whinechat\.app"; then
   exit 1
 fi
 
-echo "=== EMULATOR SMOKE: SELFTEST PASSED, native=true, NO CRASHES ==="
+echo "=== EMULATOR SMOKE: SELFTEST PASSED, native=true, waiting 12s for stability ==="
+sleep 12
+CRASHES=$(adb logcat -d -b crash || true)
+if echo "$CRASHES" | grep -qE "FATAL EXCEPTION|OutOfMemoryError|SIGABRT|com\.whinechat\.app"; then
+  echo "=== CRASH DETECTED DURING 12s STABILITY WINDOW ==="
+  echo "$CRASHES"
+  exit 1
+fi
+echo "=== EMULATOR SMOKE: NO CRASHES AFTER 12s STABILITY WINDOW ==="
 adb shell pidof com.whinechat.app || {
   echo "ERROR: com.whinechat.app is not running!" >&2
   exit 1

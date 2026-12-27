@@ -1204,24 +1204,43 @@ pub fn lsd_stop() {
     whinechat_transport::lsd_stop();
 }
 
-fn parse_ip_port_list(json_str: &str) -> Vec<(std::net::Ipv4Addr, u16)> {
+fn parse_ip_port_delta(json_str: &str) -> (Vec<(std::net::Ipv4Addr, u16)>, Vec<(std::net::Ipv6Addr, u16)>) {
+    let mut v4 = Vec::new();
+    let mut v6 = Vec::new();
     let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(json_str) else {
-        return Vec::new();
+        return (v4, v6);
     };
-    arr.into_iter()
-        .filter_map(|item| {
-            let host = item.get("host")?.as_str()?.parse::<std::net::Ipv4Addr>().ok()?;
-            let port = item.get("port")?.as_u64()? as u16;
-            (port > 0).then_some((host, port))
-        })
-        .collect()
+    for item in arr {
+        let Some(host_raw) = item.get("host").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let host = host_raw.trim().trim_start_matches('[').trim_end_matches(']');
+        let Some(port) = item.get("port").and_then(|v| v.as_u64()).map(|p| p as u16) else {
+            continue;
+        };
+        if port == 0 {
+            continue;
+        }
+        if let Ok(ip4) = host.parse::<std::net::Ipv4Addr>() {
+            v4.push((ip4, port));
+        } else if let Ok(ip6) = host.parse::<std::net::Ipv6Addr>() {
+            v6.push((ip6, port));
+        }
+    }
+    (v4, v6)
 }
 
 #[uniffi::export]
 pub fn pex_encode_compact_hex(added_json: String, dropped_json: String) -> String {
-    let added = parse_ip_port_list(&added_json);
-    let dropped = parse_ip_port_list(&dropped_json);
-    hex::encode(whinechat_transport::pex_encode_compact(&added, &dropped))
+    let (added_v4, added_v6) = parse_ip_port_delta(&added_json);
+    let (dropped_v4, dropped_v6) = parse_ip_port_delta(&dropped_json);
+    let delta = whinechat_transport::PexCompactDelta {
+        added_v4,
+        dropped_v4,
+        added_v6,
+        dropped_v6,
+    };
+    hex::encode(whinechat_transport::pex_encode_compact_dual(&delta))
 }
 
 #[uniffi::export]
@@ -1229,13 +1248,30 @@ pub fn pex_decode_compact_json(encoded_hex: String) -> String {
     let Ok(raw) = hex::decode(encoded_hex.trim()) else {
         return r#"{"added":[],"dropped":[]}"#.to_string();
     };
-    let (added, dropped) = whinechat_transport::pex_decode_compact(&raw);
-    let to_json = |v: Vec<(std::net::Ipv4Addr, u16)>| -> Vec<serde_json::Value> {
-        v.into_iter()
-            .map(|(ip, port)| serde_json::json!({ "host": ip.to_string(), "port": port }))
-            .collect()
-    };
-    serde_json::json!({ "added": to_json(added), "dropped": to_json(dropped) }).to_string()
+    let delta = whinechat_transport::pex_decode_compact_dual(&raw);
+    let mut added: Vec<serde_json::Value> = delta
+        .added_v4
+        .into_iter()
+        .map(|(ip, port)| serde_json::json!({ "host": ip.to_string(), "port": port }))
+        .collect();
+    added.extend(
+        delta
+            .added_v6
+            .into_iter()
+            .map(|(ip, port)| serde_json::json!({ "host": ip.to_string(), "port": port })),
+    );
+    let mut dropped: Vec<serde_json::Value> = delta
+        .dropped_v4
+        .into_iter()
+        .map(|(ip, port)| serde_json::json!({ "host": ip.to_string(), "port": port }))
+        .collect();
+    dropped.extend(
+        delta
+            .dropped_v6
+            .into_iter()
+            .map(|(ip, port)| serde_json::json!({ "host": ip.to_string(), "port": port })),
+    );
+    serde_json::json!({ "added": added, "dropped": dropped }).to_string()
 }
 
 #[uniffi::export]
