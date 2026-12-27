@@ -1,8 +1,27 @@
 # WhineChat Status Report (Done / Missing / Untested / Impossible)
 
-> **Current Release:** `v0.8.0` (CI-verified on `main` commit `5e52b69`). All builds, tests, simulations, lint gates, wiring audits, license checks, benchmarks, live daemon RPC checks, live public carrier round-trips, visual screenshot renders, APK DEX/UniFFI checks, and Android 14 **16/16** `NativeCoreSelfTest` runs execute in GitHub Actions (zero heavy local builds).
+> **Current Release:** `v0.9.0` (CI-verified on `main` commits `906cc06` & `1854cf7`). All builds, tests, simulations, lint gates, wiring audits, license checks, benchmarks, live daemon RPC checks, live public carrier round-trips, visual screenshot renders, APK DEX/UniFFI checks, and Android 14 **16/16** `NativeCoreSelfTest` runs execute in GitHub Actions (zero heavy local builds).
 
-## 1. Completed & Verified in CI (`v0.8.0`)
+## 1. Completed & Verified in CI (`v0.9.0`)
+- **Green CI runs (`v0.9.0`):**
+  - [`WhineChat CI` run `52115951948`](https://github.com/ycftbwc/whinechat/actions/runs/52115951948) (`906cc06`): `security-and-secrets` PASS, `rust-core` PASS (`default_helper_caps_is_1gb_and_mesh_plus_duty_cycle_is_responsive`, 10/10 `whinechat-sim --release`, `clippy -D warnings`, `audit_wiring.py` **99/99 UniFFI exports wired, 0 stubs**, `check_licenses.py` **878 resolved Rust crates + Android deps**, live carrier `[MATRIX PASS]` **`ntfy=3/4`**, **`nostr=2/3`**, **`mqtt=1/2`**), and `linux-node` PASS (`x86_64` **13 MB**, `aarch64` **12 MB**, live QEMU daemon RPC `0.9.0`).
+  - [`WhineChat CI` run `52116790268`](https://github.com/ycftbwc/whinechat/actions/runs/52116790268) (`1854cf7`): `changes` PASS, `security-and-secrets` PASS, `android-build` PASS (`detekt`, all JVM unit tests incl. new `v0.9.0` tests, **18 Roborazzi PNGs** visually checked, `:application:lintDebug`, R8 release APK **`28.25 MB / 35.00 MB`**, `libwhinechat_ffi.so` **`21.95 MB / 26.00 MB`**, `scripts/verify_apk.py` `[OK]`, `scripts/check_budgets.py` `[OK]`), and `android-emulator-smoke` PASS (**`TotalTime: 1,853 ms`**, **`WaitTime: 1,858 ms`**, **`WHINECHAT_SELFTEST_PASS (16/16 checks)`**, **`core=0.9.0 native=true hwAes=true`**, **0 crashes** after 12 s stability window with `MeshMode.MESH_PLUS` default active, **`145.6 MB PSS`** [`149,094 KB` PSS / `264,188 KB` RSS / `0 KB` Swap]).
+
+- **`TASK.md` Audit Fixes & F-Droid Mesh Research Adoptions in `v0.9.0`:**
+  1. **Real-time `ntfy` HTTPS JSON streaming:** Added `streamTopics()` + `restartStream()` in `NtfyMailboxTransport.kt` (single persistent HTTPS connection over comma-separated topics `GET $base/$topics/json?since=2m`, `< 300 ms` delivery, 429 mirror rotation, exponential backoff) — patterned on `ntfy-android` / Briar / SimpleX / Molly-FOSS push-free delivery.
+  2. **Persistent MQTT TLS 8883 subscriber + dead-broker cooldown:** Added `failedBrokerUntil` (5-min cooldown skipping unreachable brokers), `orderedBrokers()`, and `runPersistentSubscriber()` (45 s `PINGREQ` keepalive) in `MqttCarrierTransport.kt`.
+  3. **Auto-reconnecting Nostr relays:** `NostrRelayTransport.kt` sends `["CLOSE","wc-inbox"]` before re-subscribing, queries `kinds: [30078, 30079]` in `sendNegentropySync`, reconnects on abnormal `onClosed`, adds `ensureConnected()` 15 s watchdog, and sets remote peer `hopCount = 3`.
+  4. **BLE GATT MTU negotiation & burst:** `BleGattMeshChannel.kt` calls `gatt.requestMtu(512)` on connect → `onMtuChanged` → `discoverServices()`, sends up to 8 queued chunks per burst, and enforces 5 s per-device cooldown (informed by BitChat / MeshCore).
+  5. **Android 14–16 safe `MeshPlusForegroundService`:** Added `FOREGROUND_SERVICE_DATA_SYNC` + `foregroundServiceType="connectedDevice|dataSync"` and dynamically gates radio FGS types per granted runtime permission on API 34+, falling back to `DATA_SYNC` so `MeshMode.MESH_PLUS` default never triggers Android 16 `SecurityException` (informed by PulseMesh RFP #4825).
+  6. **4 independent background pump coroutines & parallel send fan-out:** Refactored `RustBackedEngine.kt` from one blocking loop into 4 independent coroutines (500 ms local radio/overlay poll, `ntfy` SSE stream, persistent MQTT TLS, 5 s status / 15 s Nostr watchdog / 30 s discovery+sync) and parallelized `sendEncryptedMessage()` via `coroutineScope` `async` fan-out (returning `< 500 ms` with elapsed ms labels; offloading RS(3,2)/MQTT/BLE/DNS replication to background `scope.launch`).
+  7. **Fast LAN TCP, instant flush, IP recovery & safety bounds:** Reduced `DirectTcpTransport` `sendLine` timeout `3,500 -> 900 ms` (`soTimeout = 1,500 ms`), added instant LAN outbox flush on `onPeerHello`, Wi-Fi IP-change recovery restarting `directTcp`/`mdnsBridge`/`lsdStart`, bounded `seenMessageIds` (`4096`) & `shardBuffer` (`64`), and enforced `setBlockedPeerKeys` (dropping blocked senders and hiding them from `discoveredPeers`).
+  8. **New Defaults (`Mesh Plus` + `1 GB` cap) & Persistence:** Set `MeshMode.MESH_PLUS` and `1 GB` (`1024 MB`) daily background data cap as defaults in Android (`Models.kt`, `WhineChatEngine.kt`, `RustBackedEngine.kt`, `MeshBundlePool.kt`), Rust (`core/whinechat-mesh/src/lib.rs`), and Linux node (`node/src/main.rs`), persisted via DataStore in `LocalIdentityRepository.kt` & `MainViewModel.kt`.
+  9. **Time Zone Add button fix:** `PassiveSignalReader.kt` `timezone_region` now emits a non-null `suggestedTag` so the one-tap Add tag pill renders alongside other signals.
+  10. **Smooth Constellation Graph & Fixed Discover Filters:** Added warm-start positions (24 iters) and `concentricRingsByHop` in `ConstellationLayoutEngine.kt`; pre-measured node labels outside `Canvas` draw, keyed `LaunchedEffect` on topology only, isolated `DiscoverLivePill` from 5 s recomposition, separated `NEARBY_SHARED` (`isNearbyRadio`) from remote relay peers (`hopCount = 3`), and added a 1-line filter status caption in `DiscoverScreen.kt`.
+  11. **Live Delivery Route Visibility:** Displayed `"Via <transport>"` on incoming bubbles too (`ChatsScreen.kt`), added `"Recent delivery routes"` in the Conversation info sheet (`MainActivity.kt`), and expanded `NetworkScreen` Live activity to 10 items.
+  12. **New Automated Tests (`v0.9.0`):** `default_helper_caps_is_1gb_and_mesh_plus_duty_cycle_is_responsive`, `ntfyStreamingSseDeliversImmediatelyOnLocalServer`, `mqttBrokerCooldownSkipsUnreachableBrokerAndDeliversFast`, `nostrRelayTransportEnsureConnectedAndCloseBeforeResubscribe`, timezone `suggestedTag` non-blank check, and `defaultsAreMeshPlusAndOneGbCapAndFiltersSeparateLocalFromRelay`.
+
+## 2. Previously Shipped in `v0.8.0` (Retained)
 - **Green CI run (`v0.8.0`):** [`WhineChat CI` run `52107937784`](https://github.com/ycftbwc/whinechat/actions/runs/52107937784) (`5e52b69`) — **6/6 jobs green** (`changes`, `security-and-secrets`, `rust-core`, `linux-node`, `android-build`, `android-emulator-smoke`), bundling **163** live-verified public instances:
   - `security-and-secrets`: `python3 scripts/secret_scan.py` passed (`0` matches).
   - `rust-core`: All workspace tests (`--all-features`, incl. `two_libp2p_swarms_deliver_gossipsub_message_on_localhost`, `ratchet_message_json_is_compact_and_accepts_legacy_byte_arrays`, `padding_buckets_hide_exact_length`, dual-stack IPv4+IPv6 `pex_lsd`, `openmls` external join, `arti-client`, `emissary-core`, `str0m` WebRTC, `wtransport` HTTP/3, Reticulum `ANNOUNCE`) + **10/10** `whinechat-sim --release` passed, `clippy -D warnings` clean, `python3 scripts/audit_wiring.py` passed (**99/99 UniFFI exports wired, 0 stubs**), `python3 scripts/check_licenses.py` passed (**878 resolved Rust crates + Android deps**).
@@ -38,7 +57,7 @@
   | Chunked LoRa Protobuf + `<= 4096 B` envelope | `NativeCoreSelfTest` 16 + `TransportDeliveryMatrixTest` | Out-of-order Protobuf frame round-trip on Android 14 emulator |
   | BLE / Wi-Fi Direct / LoRa USB-OTG / Tor / I2P / NAT / Doze | **Not emulated in CI** | Requires physical radio silicon, real censorship networks, carrier symmetric NAT, or HyperOS/OEM Doze |
 
-## 2. Previously Shipped in `v0.7.0` (Retained)
+## 3. Previously Shipped in `v0.7.0` (Retained)
 - **Green CI run (`v0.7.0`):** [`WhineChat CI` run `52097684378`](https://github.com/ycftbwc/whinechat/actions/runs/52097684378) (`734b124`) — **6/6 jobs green**, plus [`Verify Public Instance Lists` run `52097685572`](https://github.com/ycftbwc/whinechat/actions/runs/52097685572) (**163 live-verified public instances**).
   - `security-and-secrets`: `python3 scripts/secret_scan.py` passed (`0` matches).
   - `rust-core`: All workspace tests (`--all-features`, incl. dual-stack IPv4+IPv6 `pex_lsd` tests, `openmls` external join, `arti-client` `onion-service-client`/`bridge-client`, `emissary-core`, `str0m` WebRTC, `wtransport` HTTP/3 streams + datagrams, embedded `libp2p` Kad/Rendezvous, Reticulum `ANNOUNCE`) + **10/10** `whinechat-sim --release` passed, `clippy -D warnings` clean, `python3 scripts/audit_wiring.py` passed (**99/99 UniFFI exports wired, 0 stubs**), `python3 scripts/check_licenses.py` passed (**878 resolved Rust crates + Android deps**).
@@ -72,16 +91,16 @@
   - Extra protocol capabilities: `openmls` external commit join, `libp2p` Kad `put`/`get` + Identify learned instances, `wtransport` QUIC datagrams, `str0m` trickle ICE + STUN `srflx` candidate, `arti-client` `onion-service-client` + `bridge-client`.
   - Real-time **Live Activity feed** on `NetworkScreen`, live status pill on `DiscoverScreen`, and automatic **30 s discovery pulse** in `RustBackedEngine`.
 
-## 2. Known Caveats & User-Action Items
+## 4. Known Caveats & User-Action Items
 - **Persistent release signing:** APKs fall back to debug signing until repository signing secrets are configured via `.github/workflows/generate-signing-keys.yml`.
 - **Weekly `verify-instances.yml` PR creation:** Toggle *Settings → Actions → General → Workflow permissions → Allow GitHub Actions to create and approve pull requests* if automatic PRs are desired.
 
-## 3. Requires Physical Hardware (Always Marked Untested in CI)
+## 5. Requires Physical Hardware (Always Marked Untested in CI)
 - Two-phone end-to-end runtime verification across live Wi-Fi LAN TCP, mDNS, BLE Mesh Presence + GATT bursts, CameraX static/animated QR scanning, STUN, public Nostr WSS relays, `ntfy`, MQTT TLS 8883, Tor/I2P internet bootstrap, WebRTC across NATs, and UnifiedPush wake pings.
 - Real idle battery drain & wakeup counts (Perfetto / Battery Historian) across OEM Android builds.
 - Real BLE 1M PHY vs LE Coded PHY range, Wi-Fi Aware / Direct across chipsets, physical USB-Serial/BLE LoRa (Meshtastic), acoustic FSK transfer, NFC tap, and TalkBack pass.
 
-## 4. Physically Impossible or Intentionally Out of Scope
+## 6. Physically Impossible or Intentionally Out of Scope
 - Instant delivery with zero internet, zero nearby peers, and zero out-of-band invite.
 - Bypassing OS background limits/task killers or full physical radio shutdowns without store-carry-forward delay.
 - Hiding traffic existence from a global passive adversary correlating endpoints in real time.
