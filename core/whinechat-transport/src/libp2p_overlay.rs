@@ -48,7 +48,7 @@ pub async fn build_overlay_swarm(cfg: &OverlayConfig) -> Result<Swarm<WhineChatB
     let idle = Duration::from_secs(cfg.idle_timeout_sec);
     let server_mode = cfg.dht_server_mode;
 
-    let swarm = SwarmBuilder::with_new_identity()
+    let base = SwarmBuilder::with_new_identity()
         .with_tokio()
         .with_tcp(
             tcp::Config::default().nodelay(true),
@@ -56,50 +56,66 @@ pub async fn build_overlay_swarm(cfg: &OverlayConfig) -> Result<Swarm<WhineChatB
             yamux::Config::default,
         )
         .map_err(|e| e.to_string())?
-        .with_quic()
-        .with_dns()
-        .map_err(|e| e.to_string())?
-        .with_websocket(noise::Config::new, yamux::Config::default)
-        .await
-        .map_err(|e| e.to_string())?
-        .with_relay_client(noise::Config::new, yamux::Config::default)
-        .map_err(|e| e.to_string())?
-        .with_behaviour(move |key, relay_client| {
-            let peer_id: PeerId = key.public().to_peer_id();
-            let id_cfg = identify::Config::new("/whinechat/id/1.0.0".to_string(), key.public())
-                .with_agent_version(agent.clone());
-            let mut kad_store = kad::Behaviour::new(peer_id, kad::store::MemoryStore::new(peer_id));
-            if server_mode {
-                kad_store.set_mode(Some(kad::Mode::Server));
-            } else {
-                kad_store.set_mode(Some(kad::Mode::Client));
-            }
-            let gs_cfg = gossipsub::ConfigBuilder::default()
-                .heartbeat_interval(Duration::from_secs(5))
-                .validation_mode(gossipsub::ValidationMode::Strict)
-                .build()
-                .map_err(|e| Box::<dyn std::error::Error + Send + Sync>::from(e.to_string()))?;
-            let gossipsub = gossipsub::Behaviour::new(
-                gossipsub::MessageAuthenticity::Signed(key.clone()),
-                gs_cfg,
-            )
-            .map_err(|e| Box::<dyn std::error::Error + Send + Sync>::from(e.to_string()))?;
-            let mdns = mdns::tokio::Behaviour::new(mdns::Config::default(), peer_id)?;
+        .with_quic();
 
-            Ok(WhineChatBehaviour {
-                identify: identify::Behaviour::new(id_cfg),
-                ping: ping::Behaviour::new(ping::Config::default()),
-                kad: kad_store,
-                gossipsub,
-                relay_client,
-                autonat: autonat::Behaviour::new(peer_id, autonat::Config::default()),
-                dcutr: dcutr::Behaviour::new(peer_id),
-                mdns,
-            })
-        })
-        .map_err(|e| e.to_string())?
-        .with_swarm_config(|c| c.with_idle_connection_timeout(idle))
-        .build();
+    // Android lacks /etc/resolv.conf; calling libp2p's `.with_dns()` triggers
+    // hickory-resolver's `ndk_context::android_context()` panic (SIGABRT when
+    // panic=abort). Supply an explicit Quad9 resolver config on Android instead.
+    macro_rules! finish_overlay {
+        ($dns_builder:expr) => {
+            $dns_builder
+                .with_websocket(noise::Config::new, yamux::Config::default)
+                .await
+                .map_err(|e| e.to_string())?
+                .with_relay_client(noise::Config::new, yamux::Config::default)
+                .map_err(|e| e.to_string())?
+                .with_behaviour(move |key, relay_client| {
+                    let peer_id: PeerId = key.public().to_peer_id();
+                    let id_cfg = identify::Config::new("/whinechat/id/1.0.0".to_string(), key.public())
+                        .with_agent_version(agent.clone());
+                    let mut kad_store = kad::Behaviour::new(peer_id, kad::store::MemoryStore::new(peer_id));
+                    if server_mode {
+                        kad_store.set_mode(Some(kad::Mode::Server));
+                    } else {
+                        kad_store.set_mode(Some(kad::Mode::Client));
+                    }
+                    let gs_cfg = gossipsub::ConfigBuilder::default()
+                        .heartbeat_interval(Duration::from_secs(5))
+                        .validation_mode(gossipsub::ValidationMode::Strict)
+                        .build()
+                        .map_err(|e| Box::<dyn std::error::Error + Send + Sync>::from(e.to_string()))?;
+                    let gossipsub = gossipsub::Behaviour::new(
+                        gossipsub::MessageAuthenticity::Signed(key.clone()),
+                        gs_cfg,
+                    )
+                    .map_err(|e| Box::<dyn std::error::Error + Send + Sync>::from(e.to_string()))?;
+                    let mdns = mdns::tokio::Behaviour::new(mdns::Config::default(), peer_id)?;
+
+                    Ok(WhineChatBehaviour {
+                        identify: identify::Behaviour::new(id_cfg),
+                        ping: ping::Behaviour::new(ping::Config::default()),
+                        kad: kad_store,
+                        gossipsub,
+                        relay_client,
+                        autonat: autonat::Behaviour::new(peer_id, autonat::Config::default()),
+                        dcutr: dcutr::Behaviour::new(peer_id),
+                        mdns,
+                    })
+                })
+                .map_err(|e| e.to_string())?
+                .with_swarm_config(|c| c.with_idle_connection_timeout(idle))
+                .build()
+        };
+    }
+
+    #[cfg(target_os = "android")]
+    let swarm = finish_overlay!(base.with_dns_config(
+        libp2p::dns::ResolverConfig::udp_and_tcp(&hickory_resolver::config::QUAD9),
+        libp2p::dns::ResolverOpts::default(),
+    ));
+
+    #[cfg(not(target_os = "android"))]
+    let swarm = finish_overlay!(base.with_dns().map_err(|e| e.to_string())?);
 
     Ok(swarm)
 }
