@@ -21,9 +21,9 @@ import urllib.request
 import uuid
 
 
-def test_ntfy(topic: str) -> tuple[bool, str]:
+def test_ntfy(base_url: str, topic: str) -> tuple[bool, str]:
     payload = json.dumps({"type": "sealed_v2", "id": topic, "probe": "ntfy"})
-    url = f"https://ntfy.sh/{topic}"
+    url = f"{base_url.rstrip('/')}/{topic}"
     try:
         req = urllib.request.Request(
             url,
@@ -35,18 +35,30 @@ def test_ntfy(topic: str) -> tuple[bool, str]:
                 "User-Agent": "whinechat-ci-matrix/1.0",
             },
         )
+        post_id = ""
         with urllib.request.urlopen(req, timeout=8) as r:
             if not (200 <= r.status < 300):
                 return False, f"POST HTTP {r.status}"
-        time.sleep(0.8)
-        req2 = urllib.request.Request(
-            f"{url}/json?poll=1&since=2m",
-            headers={"User-Agent": "whinechat-ci-matrix/1.0"},
-        )
-        with urllib.request.urlopen(req2, timeout=8) as r:
-            body = r.read().decode("utf-8", errors="ignore")
-            ok = topic in body and "sealed_v2" in body
-            return ok, "roundtrip OK" if ok else f"missing in poll body ({len(body)}B)"
+            raw_post = r.read().decode("utf-8", errors="ignore")
+            try:
+                post_id = str(json.loads(raw_post).get("id", ""))
+            except Exception:
+                post_id = ""
+        last_len = 0
+        for attempt, delay in enumerate((1.0, 1.5, 2.0, 2.5), start=1):
+            time.sleep(delay)
+            req2 = urllib.request.Request(
+                f"{url}/json?poll=1&since=all",
+                headers={"User-Agent": "whinechat-ci-matrix/1.0"},
+            )
+            with urllib.request.urlopen(req2, timeout=8) as r:
+                body = r.read().decode("utf-8", errors="ignore")
+                last_len = len(body)
+                if topic in body and "sealed_v2" in body:
+                    suffix = f" (attempt {attempt})" if attempt > 1 else ""
+                    return True, f"roundtrip OK{suffix}"
+        id_note = f" post_id={post_id}" if post_id else ""
+        return False, f"missing in poll body after 4 tries ({last_len}B{id_note})"
     except Exception as e:
         return False, repr(e)
 
@@ -254,8 +266,18 @@ def main() -> int:
     topic = os.environ.get("WC_E2E_TOPIC", f"wc-ci-{uuid.uuid4().hex[:10]}")
     event_json = os.environ.get("WC_NOSTR_EVENT_JSON", "").strip()
 
-    ntfy_ok, ntfy_note = test_ntfy(topic)
-    print(f"[MATRIX] ntfy.sh: {'PASS' if ntfy_ok else 'FAIL'} ({ntfy_note})")
+    ntfy_hosts = [
+        "https://ntfy.sh",
+        "https://ntfy.tedomum.fr",
+        "https://ntfy.envs.net",
+        "https://ntfy.adminforge.de",
+    ]
+    ntfy_passes = 0
+    for base in ntfy_hosts:
+        ok, note = test_ntfy(base, topic)
+        print(f"[MATRIX] {base}: {'PASS' if ok else 'FAIL'} ({note})")
+        if ok:
+            ntfy_passes += 1
 
     nostr_hosts = ["nos.lol", "relay.damus.io", "relay.primal.net"]
     nostr_passes = 0
@@ -276,9 +298,9 @@ def main() -> int:
         if ok:
             mqtt_passes += 1
 
-    print(f"[MATRIX SUMMARY] ntfy={int(ntfy_ok)}/1 nostr={nostr_passes}/{len(nostr_hosts)} mqtt={mqtt_passes}/{len(mqtt_hosts)}")
+    print(f"[MATRIX SUMMARY] ntfy={ntfy_passes}/{len(ntfy_hosts)} nostr={nostr_passes}/{len(nostr_hosts)} mqtt={mqtt_passes}/{len(mqtt_hosts)}")
     failed = []
-    if not ntfy_ok:
+    if ntfy_passes < 1:
         failed.append("ntfy")
     if event_json and nostr_passes < 1:
         failed.append("nostr")
