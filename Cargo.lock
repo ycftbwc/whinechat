@@ -8938,7 +8938,7 @@ dependencies = [
 
 [[package]]
 name = "uniffi-bindgen"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "uniffi",
 ]
@@ -9338,7 +9338,7 @@ dependencies = [
 
 [[package]]
 name = "whinechat-chat"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "criterion",
@@ -9362,7 +9362,7 @@ dependencies = [
 
 [[package]]
 name = "whinechat-crypto"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "aes-gcm 0.10.3",
  "argon2",
@@ -9386,7 +9386,7 @@ dependencies = [
 
 [[package]]
 name = "whinechat-ffi"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "base32",
  "base64 0.22.1",
@@ -9409,7 +9409,7 @@ dependencies = [
 
 [[package]]
 name = "whinechat-mesh"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "rand 0.8.8",
  "serde",
@@ -9419,7 +9419,7 @@ dependencies = [
 
 [[package]]
 name = "whinechat-node"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -9445,7 +9445,7 @@ dependencies = [
 
 [[package]]
 name = "whinechat-node-core"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "igd-next 0.18.0",
  "serde",
@@ -9459,7 +9459,7 @@ dependencies = [
 
 [[package]]
 name = "whinechat-protocol"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blake3",
  "ciborium",
@@ -9473,7 +9473,7 @@ dependencies = [
 
 [[package]]
 name = "whinechat-sim"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "tokio",
  "whinechat-chat",
@@ -9487,7 +9487,7 @@ dependencies = [
 
 [[package]]
 name = "whinechat-transport"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "arti-client",
  "async-trait",
