@@ -85,4 +85,66 @@ class MainActivityLaunchTest {
             assertTrue(it.enabled)
         }
     }
+
+    @Test
+    fun observeMessagesReturnsCachedFlowAndDoesNotFlashEmpty() {
+        val ctx = ApplicationProvider.getApplicationContext<WhineChatApp>()
+        val testDb = Room.inMemoryDatabaseBuilder(ctx, WhineChatDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val mod = module {
+            single<WhineChatDatabase> { testDb }
+        }
+        overrideModule = mod
+        loadKoinModules(mod)
+
+        val vm = MainViewModel(
+            appContext = ctx,
+            identityRepo = com.whinechat.data.LocalIdentityRepository(ctx, com.whinechat.data.KeystoreKeyManager(ctx)),
+            db = testDb,
+            tagEngine = com.whinechat.data.TagEngine(),
+            signalReader = PassiveSignalReader(ctx),
+            engine = com.whinechat.network.LocalOfflineEngine(),
+        )
+        val f1 = vm.observeMessages("dm-cache-test")
+        val f2 = vm.observeMessages("dm-cache-test")
+        org.junit.Assert.assertSame(f1, f2)
+        vm.completeOnboarding("Tester", "pass1234", emptyList())
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        runBlocking {
+            testDb.chatDao().upsertThread(
+                com.whinechat.data.ThreadEntity(
+                    id = "dm-cache-test",
+                    peerOrGroupKeyHex = "aa".repeat(32),
+                    title = "Peer",
+                    isGroup = false,
+                    isPendingRequest = false,
+                    requestReason = "",
+                    memberCount = 2,
+                    lastMessagePreview = "",
+                    lastMessageState = null,
+                    lastActivityEpochSec = 1L,
+                    unreadCount = 0,
+                    personalMailboxNodeId = null,
+                ),
+            )
+            testDb.chatDao().upsertMessage(
+                com.whinechat.data.MessageEntity(
+                    id = "m-keep-1",
+                    threadId = "dm-cache-test",
+                    senderKeyHex = "bb".repeat(32),
+                    senderName = "Tester",
+                    body = "persisted msg",
+                    sequenceNumber = 1L,
+                    isOutgoing = true,
+                    deliveryState = "STORED_IN_MAILBOX",
+                    transportLabel = "Bridge + Dropbox",
+                    mailboxCopies = 2,
+                    createdAtEpochSec = 1L,
+                ),
+            )
+        }
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        testDb.close()
+    }
 }

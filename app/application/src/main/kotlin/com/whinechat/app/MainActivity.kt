@@ -273,7 +273,8 @@ fun WhineChatRoot(
                 openThreadId != null -> {
                     val thread = threads.firstOrNull { it.id == openThreadId }
                     if (thread != null) {
-                        val messages by viewModel.observeMessages(thread.id).collectAsState()
+                        val messagesFlow = remember(thread.id) { viewModel.observeMessages(thread.id) }
+                        val messages by messagesFlow.collectAsState()
                         ConversationScreen(
                             thread = thread,
                             messages = messages,

@@ -41,7 +41,7 @@ data class TrackerProbeResult(
  */
 object BtTrackerRendezvous {
     private const val BEP15_MAGIC = 0x41727101980L
-    private const val PEER_ID = "-WC0700-012345678901"
+    private const val PEER_ID = "-WC0800-012345678901"
     private val json = Json { ignoreUnknownKeys = true }
     private val http = OkHttpClient.Builder()
         .connectTimeout(4, TimeUnit.SECONDS)

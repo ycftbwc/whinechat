@@ -3,7 +3,12 @@ package com.whinechat.network
 import android.content.Context
 import android.util.Log
 import com.whinechat.model.DeliveryState
+import com.whinechat.model.ForcedTransportMode
 import com.whinechat.model.IdentityProfile
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -13,7 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * On-device self-test invoked via `--ez run_self_test true` in emulator CI
- * and physical device verification. Executes 12 real end-to-end checks
+ * and physical device verification. Executes 14 real end-to-end checks
  * against `libwhinechat_ffi.so` and [RustBackedEngine].
  */
 object NativeCoreSelfTest {
@@ -27,7 +32,7 @@ object NativeCoreSelfTest {
             Log.i(TAG, "Skipping duplicate NativeCoreSelfTest invocation")
             return true
         }
-        val checks = cryptoChecks() + transportAndEngineChecks(context)
+        val checks = cryptoChecks() + transportAndEngineChecks(context) + twoEngineMessagingChecks(context)
         var passed = 0
         for ((name, block) in checks) {
             try {
@@ -48,7 +53,7 @@ object NativeCoreSelfTest {
             "01_native_active_version" to {
                 check(NativeCryptoBridge.isNativeActive) { "NativeCryptoBridge.isNativeActive == false" }
                 val ver = NativeCryptoBridge.coreVersion()
-                check(ver == "0.7.0") { "Expected coreVersion 0.7.0, got $ver" }
+                check(ver == "0.8.0") { "Expected coreVersion 0.8.0, got $ver" }
             },
             "02_identity_dh_aead" to {
                 val aliceSeed = "11".repeat(32)
@@ -202,4 +207,86 @@ object NativeCoreSelfTest {
                 check(msg.deliveryState != DeliveryState.FAILED) { "Engine returned FAILED: ${msg.transportLabel}" }
             },
         )
+
+    private fun twoEngineMessagingChecks(context: Context): List<Pair<String, suspend () -> Unit>> = listOf(
+        "13_two_engine_one_way_invite_and_reply" to {
+            verifyOneWayInviteAndReply(context)
+        },
+        "14_simultaneous_glare_and_qr_group" to {
+            verifyGlareAndQrGroup(context)
+        },
+    )
+
+    private suspend fun buildEngineWithIdentity(context: Context, seedHex: String, name: String): Triple<RustBackedEngine, IdentityProfile, String> {
+        val id = checkNotNull(NativeCryptoBridge.deriveIdentityFromSeed(seedHex))
+        val eng = RustBackedEngine(context)
+        val prof = IdentityProfile(
+            displayName = name,
+            publicKeyHex = id.ed25519PubHex,
+            x25519PublicKeyHex = id.x25519PubHex,
+            shortFingerprint = id.shortFingerprint,
+        )
+        eng.setForcedTransport(ForcedTransportMode.LOCAL_ONLY)
+        eng.configureIdentity(id.seedHex, prof, listOf("selftest"))
+        return Triple(eng, prof, id.seedHex)
+    }
+
+    private suspend fun verifyOneWayInviteAndReply(context: Context) = coroutineScope {
+        val (alice, aProf, _) = buildEngineWithIdentity(context, "81".repeat(32), "Alice")
+        val (bob, bProf, _) = buildEngineWithIdentity(context, "82".repeat(32), "Bob")
+        // Only Alice adds Bob — Bob has zero prior knowledge of Alice.
+        alice.registerPeerContact(bProf.publicKeyHex, bProf.x25519PublicKeyHex, "Bob", null, null)
+
+        val bobGot = async { withTimeoutOrNull(3_000L) { bob.incomingMessages.first() } }
+        val m1 = alice.sendEncryptedMessage("dm-b", bProf.publicKeyHex, false, null, aProf.publicKeyHex, "Alice", "hello bob one-way", 1L)
+        val env1 = checkNotNull(alice.getOutboxEnvelopeForTest(m1.id)) { "env1 missing" }
+        bob.handleIncomingEnvelope(env1, "Direct local")
+        val inc1 = checkNotNull(bobGot.await()) { "Bob did not receive one-way sealed_v2" }
+        check(inc1.body == "hello bob one-way") { "Expected 'hello bob one-way', got '${inc1.body}'" }
+
+        val aliceGot = async { withTimeoutOrNull(3_000L) { alice.incomingMessages.first() } }
+        val m2 = bob.sendEncryptedMessage("dm-a", aProf.publicKeyHex, false, null, bProf.publicKeyHex, "Bob", "hi back alice", 2L)
+        val env2 = checkNotNull(bob.getOutboxEnvelopeForTest(m2.id)) { "env2 missing" }
+        alice.handleIncomingEnvelope(env2, "Direct local")
+        val inc2 = checkNotNull(aliceGot.await()) { "Alice did not receive Bob reply" }
+        check(inc2.body == "hi back alice") { "Expected 'hi back alice', got '${inc2.body}'" }
+    }
+
+    private suspend fun verifyGlareAndQrGroup(context: Context) = coroutineScope {
+        val (alice, aProf, _) = buildEngineWithIdentity(context, "91".repeat(32), "Alice")
+        val (bob, bProf, _) = buildEngineWithIdentity(context, "92".repeat(32), "Bob")
+        alice.registerPeerContact(bProf.publicKeyHex, bProf.x25519PublicKeyHex, "Bob", null, null)
+        bob.registerPeerContact(aProf.publicKeyHex, aProf.x25519PublicKeyHex, "Alice", null, null)
+
+        // Simultaneous first messages (ratchet glare).
+        val aM1 = alice.sendEncryptedMessage("dm-b", bProf.publicKeyHex, false, null, aProf.publicKeyHex, "Alice", "glare-a1", 1L)
+        val bM1 = bob.sendEncryptedMessage("dm-a", aProf.publicKeyHex, false, null, bProf.publicKeyHex, "Bob", "glare-b1", 1L)
+        val bGot1 = async { withTimeoutOrNull(3_000L) { bob.incomingMessages.first() } }
+        val aGot1 = async { withTimeoutOrNull(3_000L) { alice.incomingMessages.first() } }
+        bob.handleIncomingEnvelope(checkNotNull(alice.getOutboxEnvelopeForTest(aM1.id)), "Direct local")
+        alice.handleIncomingEnvelope(checkNotNull(bob.getOutboxEnvelopeForTest(bM1.id)), "Direct local")
+        check(bGot1.await()?.body == "glare-a1") { "Bob failed glare-a1" }
+        check(aGot1.await()?.body == "glare-b1") { "Alice failed glare-b1" }
+
+        // Follow-up messages after glare resolution.
+        val aM2 = alice.sendEncryptedMessage("dm-b", bProf.publicKeyHex, false, null, aProf.publicKeyHex, "Alice", "glare-a2", 2L)
+        val bM2 = bob.sendEncryptedMessage("dm-a", aProf.publicKeyHex, false, null, bProf.publicKeyHex, "Bob", "glare-b2", 2L)
+        val bGot2 = async { withTimeoutOrNull(3_000L) { bob.incomingMessages.first() } }
+        val aGot2 = async { withTimeoutOrNull(3_000L) { alice.incomingMessages.first() } }
+        bob.handleIncomingEnvelope(checkNotNull(alice.getOutboxEnvelopeForTest(aM2.id)), "Direct local")
+        alice.handleIncomingEnvelope(checkNotNull(bob.getOutboxEnvelopeForTest(bM2.id)), "Direct local")
+        check(bGot2.await()?.body == "glare-a2") { "Bob failed glare-a2" }
+        check(aGot2.await()?.body == "glare-b2") { "Alice failed glare-b2" }
+
+        // QR-invited group where creator has 0 MLS-added members falls back to groupKeyHex box.
+        val gid = "qrgrp-${System.currentTimeMillis()}"
+        val gKey = "ab".repeat(32)
+        alice.createMlsGroup(gid, emptyList())
+        alice.subscribeGroupTopic(gid, gKey)
+        bob.subscribeGroupTopic(gid, gKey)
+        val bGrp = async { withTimeoutOrNull(3_000L) { bob.incomingMessages.first() } }
+        val gm = alice.sendEncryptedMessage("grp-$gid", gid, true, gKey, aProf.publicKeyHex, "Alice", "group hello", 3L)
+        bob.handleIncomingEnvelope(checkNotNull(alice.getOutboxEnvelopeForTest(gm.id)), "Internet bridge")
+        check(bGrp.await()?.body == "group hello") { "Bob failed to decrypt QR group message" }
+    }
 }

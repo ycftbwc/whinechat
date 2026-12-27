@@ -40,6 +40,7 @@ class LocalIdentityRepository(
     private val totpSecretKey = stringPreferencesKey("totp_secret_b32")
     private val ratchetSessionsKey = stringPreferencesKey("ratchet_sessions_json")
     private val pairedNodesKey = stringPreferencesKey("paired_nodes_json")
+    private val peerContactsKey = stringPreferencesKey("peer_contacts_json")
     private val unifiedPushKey = stringPreferencesKey("unified_push_endpoint")
 
     @Volatile
@@ -169,6 +170,19 @@ class LocalIdentityRepository(
 
     suspend fun loadPairedNodes(): Map<String, String> {
         val raw = context.identityStore.data.first()[pairedNodesKey] ?: return emptyMap()
+        return runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
+    }
+
+    suspend fun savePeerContact(ed25519Hex: String, encodedValue: String) {
+        if (ed25519Hex.length != 64 || encodedValue.isBlank()) return
+        val current = loadPeerContacts().toMutableMap()
+        if (current[ed25519Hex] == encodedValue) return
+        current[ed25519Hex] = encodedValue
+        context.identityStore.edit { it[peerContactsKey] = json.encodeToString(current) }
+    }
+
+    suspend fun loadPeerContacts(): Map<String, String> {
+        val raw = context.identityStore.data.first()[peerContactsKey] ?: return emptyMap()
         return runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
     }
 

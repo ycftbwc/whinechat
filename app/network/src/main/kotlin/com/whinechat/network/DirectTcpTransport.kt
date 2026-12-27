@@ -168,7 +168,7 @@ class DirectTcpTransport(
                     if (plain.startsWith("[")) onInstanceGossipReceived(plain)
                 }
 
-                "msg" -> {
+                "msg", "sealed", "sealed_v2", "mls_msg" -> {
                     onIncomingEnvelope(line, remoteHost)
                     val ackId = obj["id"]?.jsonPrimitive?.content
                     if (!ackId.isNullOrBlank()) {
@@ -177,6 +177,13 @@ class DirectTcpTransport(
                             out.println(signedAckFrame(ackId))
                         }
                     }
+                }
+
+                "mls_welcome", "mls_commit", "mls_group_info",
+                "webrtc_offer", "webrtc_answer", "group_rekey",
+                "device_sync", "revocation", "rs_shard",
+                -> {
+                    onIncomingEnvelope(line, remoteHost)
                 }
 
                 "ack" -> {
@@ -199,7 +206,7 @@ class DirectTcpTransport(
                             buildJsonObject {
                                 put("ok", true)
                                 put("node", "WC-PHONE")
-                                put("version", "0.3.0")
+                                put("version", "0.8.0")
                                 put("blobs", localMailbox.values.sumOf { it.size })
                             }.toString(),
                         )

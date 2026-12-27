@@ -272,4 +272,84 @@ class NetworkCoreTests {
             transport.stop()
         }
     }
+
+    @Test
+    fun directTcpRoutesSealedV2AndMlsMsgAndReturnsAck() {
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+        val received = mutableListOf<String>()
+        val acks = mutableListOf<String>()
+        val server = DirectTcpTransport(
+            scope = scope,
+            onPeerHello = { _, _, _ -> },
+            onIncomingEnvelope = { env, _ -> received += env },
+            onDeliveryAck = { id -> acks += id },
+            onStatusChanged = { _, _, _ -> },
+        )
+        try {
+            server.start(0)
+            val port = server.listeningPort
+            assertTrue(port > 0)
+            val ok1 = kotlinx.coroutines.runBlocking {
+                server.sendEnvelope("127.0.0.1", port, """{"type":"sealed_v2","id":"s-1","eph":"${"aa".repeat(32)}","blob":"xx"}""")
+            }
+            val ok2 = kotlinx.coroutines.runBlocking {
+                server.sendEnvelope("127.0.0.1", port, """{"type":"mls_msg","id":"m-1","group_id":"g1","mls":"yy"}""")
+            }
+            assertTrue(ok1 && ok2)
+            assertEquals(2, received.size)
+            assertEquals(listOf("s-1", "m-1"), acks)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun nostrAnchorRelaysOverlapAndHandleKind30078EnvelopesAndRejections() {
+        val cipherReceived = mutableListOf<String>()
+        val t1 = NostrRelayTransport(
+            onPeerDiscovered = { _, _ -> },
+            onIncomingCipherEnvelope = { cipherReceived += it },
+            onRelayAcceptedEvent = { _, _ -> },
+            onStatusChanged = { _, _, _, _ -> },
+        )
+        val t2 = NostrRelayTransport(
+            onPeerDiscovered = { _, _ -> },
+            onIncomingCipherEnvelope = {},
+            onRelayAcceptedEvent = { _, _ -> },
+            onStatusChanged = { _, _, _, _ -> },
+        )
+        try {
+            val urls = (1..30).map { "wss://relay$it.example" }
+            val pick1 = t1.selectCandidateRelays(urls, listOf("wss://relay22.example", "wss://relay17.example"), 5)
+            val pick2 = t2.selectCandidateRelays(urls, listOf("wss://relay9.example", "wss://relay30.example"), 5)
+            assertTrue(pick1.intersect(pick2.toSet()).size >= 2)
+            assertTrue(pick1.contains("wss://relay1.example") && pick1.contains("wss://relay2.example"))
+
+            val envContent = """{"type":"sealed_v2","id":"e1","eph":"${"bb".repeat(32)}","blob":"zz"}"""
+            val event = """["EVENT","wc-inbox",{"kind":30078,"content":${kotlinx.serialization.json.JsonPrimitive(envContent)}}]"""
+            t1.handleRelayMessageForTest("wss://relay1.example", event)
+            assertEquals(listOf(envContent), cipherReceived)
+
+            t1.handleRelayMessageForTest("wss://relay1.example", """["OK","ev-1",false,"restricted: paid relay"]""")
+            assertTrue(t1.isRelayRejected("wss://relay1.example"))
+            val afterReject = t1.selectCandidateRelays(urls, emptyList(), 5)
+            assertTrue(!afterReject.contains("wss://relay1.example"))
+        } finally {
+            t1.stop()
+            t2.stop()
+        }
+    }
+
+    @Test
+    fun ntfyPrioritizesNtfyShFirstEvenWhenAlphabetical() {
+        val t = NtfyMailboxTransport()
+        val entries = listOf(
+            com.whinechat.model.InstanceEntry("a", "ntfy", "https://ntfy.adminforge.de", "op", true, 0.9f, 10, false),
+            com.whinechat.model.InstanceEntry("b", "ntfy", "https://ntfy.envs.net", "op", true, 0.9f, 10, false),
+            com.whinechat.model.InstanceEntry("c", "ntfy", "https://ntfy.sh", "op", true, 0.5f, 50, false),
+        )
+        val ordered = t.ntfyBaseUrls(entries)
+        assertEquals("https://ntfy.sh", ordered.first())
+        assertEquals(3, ordered.size)
+    }
 }

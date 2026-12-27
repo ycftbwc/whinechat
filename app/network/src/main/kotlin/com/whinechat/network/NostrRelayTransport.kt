@@ -87,7 +87,8 @@ class NostrRelayTransport(
     private val rendezvousTopics = ConcurrentHashMap.newKeySet<String>()
     private val seenDiscoveredRelays = ConcurrentHashMap.newKeySet<String>()
     private val failedUrlCooldowns = ConcurrentHashMap<String, Long>()
-    private val targetCount = AtomicInteger(3)
+    private val rejectedPublishRelays = ConcurrentHashMap.newKeySet<String>()
+    private val targetCount = AtomicInteger(5)
     private val isStopped = AtomicBoolean(false)
     private val lastFailureReplaceMs = AtomicLong(0L)
     private val lastEmittedStatus = java.util.concurrent.atomic.AtomicReference<Pair<Int, String>?>(null)
@@ -119,9 +120,28 @@ class NostrRelayTransport(
         openSockets.values.forEach { subscribeDiscovery(it) }
     }
 
-    fun start(instances: List<InstanceEntry>, maxRelays: Int = 3) {
+    fun start(instances: List<InstanceEntry>, maxRelays: Int = 5) {
         isStopped.set(false)
         updatePool(instances, maxRelays)
+    }
+
+    /**
+     * Picks deterministic anchor relays first so any two phones share at least
+     * 2 live public relays, then fills remaining slots with health-weighted relays.
+     */
+    internal fun selectCandidateRelays(
+        newUrls: List<String>,
+        pickedUrls: List<String>,
+        target: Int,
+        nowMs: Long = System.currentTimeMillis(),
+    ): List<String> {
+        val eligible = newUrls.filter { url ->
+            !rejectedPublishRelays.contains(url) && (failedUrlCooldowns[url] ?: 0L) <= nowMs
+        }
+        val anchors = eligible.take(2)
+        val newUrlSet = newUrls.toSet()
+        val weighted = pickedUrls.filter { it in newUrlSet && it !in anchors && !rejectedPublishRelays.contains(it) && (failedUrlCooldowns[it] ?: 0L) <= nowMs }
+        return (anchors + weighted + eligible).distinct().take(target)
     }
 
     /**
@@ -129,7 +149,7 @@ class NostrRelayTransport(
      * already-open connections. Only closes relays that were explicitly removed
      * or disabled by the user, and tops up only if under target.
      */
-    fun updatePool(instances: List<InstanceEntry>, maxRelays: Int = targetCount.get().coerceAtLeast(3)) {
+    fun updatePool(instances: List<InstanceEntry>, maxRelays: Int = targetCount.get().coerceAtLeast(5)) {
         val enabledRelays = instances.filter { it.enabled && it.kind == "nostr" && it.address.startsWith("wss://") }
         enabledRelays.forEach { idByUrl[it.address.trim()] = it.id }
         val newUrls = enabledRelays.map { it.address.trim() }.distinct()
@@ -166,10 +186,8 @@ class NostrRelayTransport(
                     .mapNotNull { it.jsonObject["address"]?.jsonPrimitive?.content?.trim() }
                     .filter { it.startsWith("wss://") && it in newUrlSet }
             }.getOrDefault(emptyList())
-            val candidates = (pickedUrls + newUrls)
-                .distinct()
+            val candidates = selectCandidateRelays(newUrls, pickedUrls, newUrls.size, now)
                 .filter { !openSockets.containsKey(it) && !pendingSockets.containsKey(it) }
-                .filter { (failedUrlCooldowns[it] ?: 0L) <= now }
             candidates.take(needed).forEach { connectRelay(it) }
         }
         emitStatus()
@@ -205,7 +223,7 @@ class NostrRelayTransport(
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
-                    handleRelayMessage(text)
+                    handleRelayMessage(url, text)
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
@@ -286,7 +304,7 @@ class NostrRelayTransport(
             add("wc-inbox")
             add(
                 buildJsonObject {
-                    put("kinds", buildJsonArray { add(30079) })
+                    put("kinds", buildJsonArray { add(30078); add(30079) })
                     put("#t", buildJsonArray { inboxTopics.forEach { add(it) } })
                     put("limit", 50)
                 },
@@ -342,16 +360,22 @@ class NostrRelayTransport(
         if (signed.isNotBlank()) broadcastEvent(signed, null)
     }
 
-    fun publishEncryptedEnvelope(targetTopic: String, msgId: String, envelopeJson: String): Boolean {
+    fun publishEncryptedEnvelope(
+        targetTopic: String,
+        msgId: String,
+        envelopeJson: String,
+        extraTopics: List<String> = emptyList(),
+    ): Boolean {
         if (localSeedHex.length != 64 || openSockets.isEmpty()) return false
+        val allTopics = (listOf(targetTopic) + extraTopics).map { it.trim() }.filter { it.isNotBlank() }.distinct()
         val tagsJson = buildJsonArray {
-            addJsonArray { add("d"); add(msgId) }
-            addJsonArray { add("t"); add(targetTopic) }
+            addJsonArray { add("d"); add("wc-msg-$msgId") }
+            allTopics.forEach { t -> addJsonArray { add("t"); add(t) } }
         }.toString()
         val signed = NativeCryptoBridge.signNostrEventJson(
             seedHex = localSeedHex,
             createdAt = System.currentTimeMillis() / 1000L,
-            kind = 30079,
+            kind = 30078,
             tagsJson = tagsJson,
             content = envelopeJson,
         )
@@ -392,7 +416,13 @@ class NostrRelayTransport(
         return sent > 0
     }
 
-    private fun handleRelayMessage(text: String) {
+    internal fun isRelayRejected(url: String): Boolean = rejectedPublishRelays.contains(url)
+
+    internal fun handleRelayMessageForTest(relayUrl: String, text: String) {
+        handleRelayMessage(relayUrl, text)
+    }
+
+    private fun handleRelayMessage(relayUrl: String, text: String) {
         val arr = runCatching { json.parseToJsonElement(text).jsonArray }.getOrNull() ?: return
         val type = arr.getOrNull(0)?.jsonPrimitive?.content ?: return
         when (type) {
@@ -403,6 +433,10 @@ class NostrRelayTransport(
                 val createdAt = ev["created_at"]?.jsonPrimitive?.longOrNull ?: (System.currentTimeMillis() / 1000L)
                 if (kind == 30078) {
                     val body = runCatching { json.parseToJsonElement(content).jsonObject }.getOrNull() ?: return
+                    if (body.containsKey("type") && !body.containsKey("ed25519")) {
+                        onIncomingCipherEnvelope(content)
+                        return
+                    }
                     val ed = body["ed25519"]?.jsonPrimitive?.content ?: return
                     if (ed == localEd25519Hex) return
                     val x = body["x25519"]?.jsonPrimitive?.content ?: ed
@@ -454,6 +488,14 @@ class NostrRelayTransport(
                 if (ok) {
                     val msgHint = pendingEventMsgIds.remove(eventId)
                     onRelayAcceptedEvent(eventId, msgHint)
+                } else {
+                    pendingEventMsgIds.remove(eventId)
+                    rejectedPublishRelays.add(relayUrl)
+                    val now = System.currentTimeMillis()
+                    failedUrlCooldowns[relayUrl] = now + 300_000L
+                    idByUrl[relayUrl]?.let { id ->
+                        NativeCryptoBridge.poolRecordOutcome(id, false, 0, 0L, now / 1000L)
+                    }
                 }
             }
 

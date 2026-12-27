@@ -181,7 +181,7 @@ jobs:
                           raise
                       time.sleep(0.2)
           p = rpc({"op": "ping"})
-          assert p["ok"] and p["version"] == "0.7.0", p
+          assert p["ok"] and p["version"] == "0.8.0", p
           pv = rpc({"op": "pair_verify", "code": code, "client_peer_id": "ci-peer-1"})
           assert pv["ok"] and pv["paired"], pv
           put = rpc({"op": "mailbox_put", "topic": "topic-ci", "payload": "encrypted-blob-123", "ttl_sec": 3600})

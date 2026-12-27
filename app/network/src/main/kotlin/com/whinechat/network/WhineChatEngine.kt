@@ -86,6 +86,7 @@ interface WhineChatEngine {
         senderName: String,
         body: String,
         sequenceNumber: Long,
+        messageIdOverride: String? = null,
     ): ChatMessage
     suspend fun setMaxCensorshipResistance(enabled: Boolean)
     suspend fun setDailyDataCapMb(megabytes: Int)
@@ -225,7 +226,11 @@ class LocalOfflineEngine : WhineChatEngine {
         senderName: String,
         body: String,
         sequenceNumber: Long,
-    ): ChatMessage = enqueueMessage(threadId, senderKeyHex, senderName, body, sequenceNumber)
+        messageIdOverride: String?,
+    ): ChatMessage = enqueueMessage(threadId, senderKeyHex, senderName, body, sequenceNumber).let { msg ->
+        val cleanOverride = messageIdOverride?.takeIf { it.isNotBlank() }
+        if (cleanOverride != null) msg.copy(id = cleanOverride) else msg
+    }
 
     override suspend fun setMaxCensorshipResistance(enabled: Boolean) {
         _snapshot.update {

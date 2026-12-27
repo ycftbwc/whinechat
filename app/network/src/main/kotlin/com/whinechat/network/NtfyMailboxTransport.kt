@@ -13,6 +13,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.UnknownHostException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 
@@ -41,6 +42,7 @@ class NtfyMailboxTransport(
     @Volatile private var activeTor: Boolean = torSocks5Enabled
     @Volatile private var useEmbeddedTor: Boolean = false
     @Volatile private var client: OkHttpClient = buildClient(useDoh, torSocks5Enabled)
+    private val rateLimitedUntil = ConcurrentHashMap<String, Long>()
 
     fun configureRouting(doh: Boolean, tor: Boolean, embeddedTor: Boolean = false) {
         useEmbeddedTor = embeddedTor
@@ -62,7 +64,7 @@ class NtfyMailboxTransport(
         val embeddedReady = useEmbeddedTor && runCatching {
             json.parseToJsonElement(NativeCryptoBridge.torStatusJson()).jsonObject["ready"]?.jsonPrimitive?.content == "true"
         }.getOrDefault(false)
-        for (base in urls.take(3)) {
+        for (base in urls.take(4)) {
             if (embeddedReady) {
                 val resp = NativeCryptoBridge.torHttpPostBlocking("$base/$cleanTopic", envelopeJson, "text/plain; charset=utf-8")
                 if (resp.isNotBlank()) return@withContext true to "$base (Arti)"
@@ -71,9 +73,15 @@ class NtfyMailboxTransport(
             val ok = runCatching {
                 val req = Request.Builder()
                     .url("$base/$cleanTopic")
+                    .header("Cache", "yes")
                     .post(envelopeJson.toRequestBody("text/plain; charset=utf-8".toMediaType()))
                     .build()
-                client.newCall(req).execute().use { it.isSuccessful }
+                client.newCall(req).execute().use { resp ->
+                    if (resp.code == 429) {
+                        rateLimitedUntil[base] = System.currentTimeMillis() + 300_000L
+                    }
+                    resp.isSuccessful
+                }
             }.onFailure { t ->
                 onFailureSignal(t is UnknownHostException, t is SSLException, t !is UnknownHostException && t !is SSLException)
             }.getOrDefault(false)
@@ -89,23 +97,27 @@ class NtfyMailboxTransport(
     suspend fun pollTopic(
         instances: List<InstanceEntry>,
         topic: String,
+        since: String = "10m",
     ): List<String> = withContext(Dispatchers.IO) {
         val urls = ntfyBaseUrls(instances)
         val cleanTopic = sanitizeTopic(topic)
-        val out = mutableListOf<String>()
+        val out = LinkedHashSet<String>()
         val embeddedReady = useEmbeddedTor && runCatching {
             json.parseToJsonElement(NativeCryptoBridge.torStatusJson()).jsonObject["ready"]?.jsonPrimitive?.content == "true"
         }.getOrDefault(false)
         for (base in urls.take(2)) {
             val lines = if (embeddedReady) {
-                NativeCryptoBridge.torHttpGetBlocking("$base/$cleanTopic/json?poll=1&since=all").lines()
+                NativeCryptoBridge.torHttpGetBlocking("$base/$cleanTopic/json?poll=1&since=$since").lines()
             } else {
                 runCatching {
                     val req = Request.Builder()
-                        .url("$base/$cleanTopic/json?poll=1&since=all")
+                        .url("$base/$cleanTopic/json?poll=1&since=$since")
                         .get()
                         .build()
                     client.newCall(req).execute().use { resp ->
+                        if (resp.code == 429) {
+                            rateLimitedUntil[base] = System.currentTimeMillis() + 300_000L
+                        }
                         if (!resp.isSuccessful) emptyList() else resp.body.string().lines()
                     }
                 }.getOrDefault(emptyList())
@@ -119,15 +131,19 @@ class NtfyMailboxTransport(
                     out += msg
                 }
             }
-            if (out.isNotEmpty()) break
         }
-        out
+        out.toList()
     }
 
-    private fun ntfyBaseUrls(instances: List<InstanceEntry>): List<String> = instances
-        .filter { it.enabled && it.kind == "ntfy" && it.address.startsWith("https://") }
-        .map { it.address.trimEnd('/') }
-        .distinct()
+    internal fun ntfyBaseUrls(instances: List<InstanceEntry>, nowMs: Long = System.currentTimeMillis()): List<String> {
+        val all = instances
+            .filter { it.enabled && it.kind == "ntfy" && it.address.startsWith("https://") }
+            .map { it.address.trimEnd('/') }
+            .distinct()
+            .sortedWith(compareBy<String>({ if (it == "https://ntfy.sh") 0 else 1 }, { it }))
+        val healthy = all.filter { (rateLimitedUntil[it] ?: 0L) <= nowMs }
+        return if (healthy.isNotEmpty()) healthy else all
+    }
 
     private fun sanitizeTopic(topic: String): String =
         "wc-" + topic.lowercase().filter { it.isLetterOrDigit() || it == '-' }.take(48)

@@ -188,6 +188,18 @@ interface ChatDao {
 
     @Query("UPDATE messages SET deliveryState = :state, mailboxCopies = :copies, transportLabel = :transport WHERE id = :id")
     suspend fun updateMessageDelivery(id: String, state: String, copies: Int, transport: String)
+
+    @Query(
+        "UPDATE messages SET deliveryState = :state, mailboxCopies = :copies, transportLabel = :transport " +
+            "WHERE id = :id AND deliveryState != 'DELIVERED'",
+    )
+    suspend fun updateMessageDeliveryIfNotDelivered(id: String, state: String, copies: Int, transport: String)
+
+    @Query("UPDATE threads SET lastMessageState = :state WHERE id = :threadId AND lastMessageState != 'DELIVERED'")
+    suspend fun updateThreadLastStateIfNotDelivered(threadId: String, state: String)
+
+    @Query("UPDATE threads SET lastMessageState = :state WHERE id = :threadId")
+    suspend fun updateThreadLastState(threadId: String, state: String)
 }
 
 @Dao

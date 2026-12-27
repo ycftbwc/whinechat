@@ -85,7 +85,7 @@ class ScreenshotSuiteTest {
         peersHelped = 4,
         helperBytesToday = 340_000L,
         meshBatteryEstimatePct = 0.6f,
-        coreInfo = "Rust core 0.7.0 · HW AES-256-GCM",
+        coreInfo = "Rust core 0.8.0 · HW AES-256-GCM",
         unifiedPushStatus = "Registered",
         outboxPendingCount = 0,
         bundlePoolCount = 3,

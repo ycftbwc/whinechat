@@ -173,6 +173,7 @@ class MainViewModel(
     val nodeHealth: StateFlow<Map<String, Triple<Boolean, Int, Int>>> = _nodeHealth.asStateFlow()
 
     private val knownInstanceIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val messageFlows = java.util.concurrent.ConcurrentHashMap<String, StateFlow<List<ChatMessage>>>()
 
     init {
         identityRepo.argon2Hasher = { pw, salt -> NativeCryptoBridge.argon2idHashHex(pw, salt) }
@@ -217,6 +218,27 @@ class MainViewModel(
             re.onNodeHealthUpdated = { code, online, rtt, blobs ->
                 _nodeHealth.value = _nodeHealth.value + (code to Triple(online, rtt, blobs))
             }
+            re.onPeerContactLearned = { ed, x, name, lanHost, lanPort ->
+                viewModelScope.launch {
+                    identityRepo.savePeerContact(ed, "$x|$name|${lanHost.orEmpty()}|${lanPort ?: 0}")
+                    if (!lanHost.isNullOrBlank() && lanPort != null && lanPort > 0) {
+                        val placeholderId = "lan-${lanHost.replace('.', '_')}-$lanPort"
+                        val realThreadId = "dm-${ed.take(16)}"
+                        val existingPlaceholder = db.chatDao().observeThreads().first().firstOrNull { it.id == placeholderId }
+                        if (existingPlaceholder != null) {
+                            db.chatDao().upsertThread(
+                                existingPlaceholder.copy(
+                                    id = realThreadId,
+                                    peerOrGroupKeyHex = ed,
+                                    title = "$name#${ed.take(4).uppercase()}",
+                                    requestReason = "Local Wi-Fi ($lanHost)",
+                                ),
+                            )
+                            db.chatDao().deleteThread(placeholderId)
+                        }
+                    }
+                }
+            }
         }
         viewModelScope.launch {
             seedBundledInstancesIfEmpty()
@@ -224,6 +246,7 @@ class MainViewModel(
             (engine as? RustBackedEngine)?.let { re ->
                 re.loadPersistedRatchetSessions(identityRepo.loadRatchetSessions())
                 re.loadPairedNodes(identityRepo.loadPairedNodes())
+                re.loadPersistedPeerContacts(identityRepo.loadPeerContacts())
             }
             engine.start()
             refreshPassiveSignals()
@@ -309,6 +332,14 @@ class MainViewModel(
             launch {
                 engine.deliveryUpdates.collect { upd ->
                     db.chatDao().updateMessageDelivery(upd.messageId, upd.state.name, upd.mailboxCopies, upd.transportLabel)
+                    if (upd.state == DeliveryState.DELIVERED) {
+                        threads.value.forEach { t ->
+                            val msgs = messageFlows[t.id]?.value.orEmpty()
+                            if (msgs.any { it.id == upd.messageId }) {
+                                db.chatDao().updateThreadLastState(t.id, DeliveryState.DELIVERED.name)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -321,25 +352,28 @@ class MainViewModel(
         }
     }
 
-    fun observeMessages(threadId: String): StateFlow<List<ChatMessage>> = db.chatDao().observeMessages(threadId)
-        .map { rows ->
-            rows.map { r ->
-                ChatMessage(
-                    id = r.id,
-                    threadId = r.threadId,
-                    senderKeyHex = r.senderKeyHex,
-                    senderName = r.senderName,
-                    body = r.body,
-                    sequenceNumber = r.sequenceNumber,
-                    isOutgoing = r.isOutgoing,
-                    deliveryState = runCatching { DeliveryState.valueOf(r.deliveryState) }.getOrDefault(DeliveryState.QUEUED),
-                    transportLabel = r.transportLabel,
-                    mailboxCopies = r.mailboxCopies,
-                    createdAtEpochSec = r.createdAtEpochSec,
-                )
-            }
+    fun observeMessages(threadId: String): StateFlow<List<ChatMessage>> =
+        messageFlows.computeIfAbsent(threadId) { id ->
+            db.chatDao().observeMessages(id)
+                .map { rows ->
+                    rows.map { r ->
+                        ChatMessage(
+                            id = r.id,
+                            threadId = r.threadId,
+                            senderKeyHex = r.senderKeyHex,
+                            senderName = r.senderName,
+                            body = r.body,
+                            sequenceNumber = r.sequenceNumber,
+                            isOutgoing = r.isOutgoing,
+                            deliveryState = runCatching { DeliveryState.valueOf(r.deliveryState) }.getOrDefault(DeliveryState.QUEUED),
+                            transportLabel = r.transportLabel,
+                            mailboxCopies = r.mailboxCopies,
+                            createdAtEpochSec = r.createdAtEpochSec,
+                        )
+                    }
+                }
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun completeOnboarding(name: String, password: String, initialTags: List<String>) {
         viewModelScope.launch {
@@ -929,33 +963,43 @@ class MainViewModel(
         val clean = body.trim()
         if (clean.isEmpty()) return
         val me = profile.value ?: return
-        val currentThread = threads.value.firstOrNull { it.id == threadId } ?: return
         viewModelScope.launch {
+            val currentThread = threads.value.firstOrNull { it.id == threadId }
+                ?: db.chatDao().observeThreads().first().firstOrNull { t -> t.id == threadId }?.let { t ->
+                    ChatThread(
+                        id = t.id,
+                        peerOrGroupKeyHex = t.peerOrGroupKeyHex,
+                        title = t.title,
+                        isGroup = t.isGroup,
+                        isPendingRequest = t.isPendingRequest,
+                        requestReason = t.requestReason,
+                        memberCount = t.memberCount,
+                        lastMessagePreview = t.lastMessagePreview,
+                        lastMessageState = t.lastMessageState?.let { runCatching { DeliveryState.valueOf(it) }.getOrNull() },
+                        lastActivityEpochSec = t.lastActivityEpochSec,
+                        unreadCount = t.unreadCount,
+                        personalMailboxNodeId = t.personalMailboxNodeId,
+                    )
+                }
+                ?: return@launch
+            val msgId = UUID.randomUUID().toString()
             val seq = System.currentTimeMillis()
-            val groupRef = InviteCodec.parseStoredGroupRef(currentThread.peerOrGroupKeyHex)
-            val msg = engine.sendEncryptedMessage(
-                threadId = threadId,
-                targetKeyOrGroupId = groupRef?.first ?: currentThread.peerOrGroupKeyHex,
-                isGroup = currentThread.isGroup,
-                groupKeyHex = groupRef?.second,
-                senderKeyHex = me.publicKeyHex,
-                senderName = me.displayName,
-                body = clean,
-                sequenceNumber = seq,
-            )
+            val nowSec = seq / 1000L
+
+            // Insert immediately so the message bubble never waits for network I/O or disappears.
             db.chatDao().upsertMessage(
                 MessageEntity(
-                    id = msg.id,
-                    threadId = msg.threadId,
-                    senderKeyHex = msg.senderKeyHex,
-                    senderName = msg.senderName,
-                    body = msg.body,
-                    sequenceNumber = msg.sequenceNumber,
-                    isOutgoing = msg.isOutgoing,
-                    deliveryState = msg.deliveryState.name,
-                    transportLabel = msg.transportLabel,
-                    mailboxCopies = msg.mailboxCopies,
-                    createdAtEpochSec = msg.createdAtEpochSec,
+                    id = msgId,
+                    threadId = threadId,
+                    senderKeyHex = me.publicKeyHex,
+                    senderName = me.displayName,
+                    body = clean,
+                    sequenceNumber = seq,
+                    isOutgoing = true,
+                    deliveryState = DeliveryState.QUEUED.name,
+                    transportLabel = "Sending…",
+                    mailboxCopies = 0,
+                    createdAtEpochSec = nowSec,
                 ),
             )
             db.chatDao().upsertThread(
@@ -968,12 +1012,32 @@ class MainViewModel(
                     requestReason = currentThread.requestReason,
                     memberCount = currentThread.memberCount,
                     lastMessagePreview = clean,
-                    lastMessageState = msg.deliveryState.name,
-                    lastActivityEpochSec = msg.createdAtEpochSec,
+                    lastMessageState = DeliveryState.QUEUED.name,
+                    lastActivityEpochSec = nowSec,
                     unreadCount = 0,
                     personalMailboxNodeId = currentThread.personalMailboxNodeId,
                 ),
             )
+
+            val groupRef = InviteCodec.parseStoredGroupRef(currentThread.peerOrGroupKeyHex)
+            val msg = engine.sendEncryptedMessage(
+                threadId = threadId,
+                targetKeyOrGroupId = groupRef?.first ?: currentThread.peerOrGroupKeyHex,
+                isGroup = currentThread.isGroup,
+                groupKeyHex = groupRef?.second,
+                senderKeyHex = me.publicKeyHex,
+                senderName = me.displayName,
+                body = clean,
+                sequenceNumber = seq,
+                messageIdOverride = msgId,
+            )
+            db.chatDao().updateMessageDeliveryIfNotDelivered(
+                msg.id,
+                msg.deliveryState.name,
+                msg.mailboxCopies,
+                msg.transportLabel,
+            )
+            db.chatDao().updateThreadLastStateIfNotDelivered(currentThread.id, msg.deliveryState.name)
         }
     }
 
