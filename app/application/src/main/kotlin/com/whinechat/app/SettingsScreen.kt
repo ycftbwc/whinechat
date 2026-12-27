@@ -8,6 +8,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,7 +27,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,6 +57,7 @@ import com.whinechat.network.UnifiedPushHelper
 import java.io.File
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     profile: IdentityProfile?,
@@ -106,6 +108,7 @@ fun SettingsScreen(
     var showInstancesList by remember { mutableStateOf(false) }
     var importText by remember { mutableStateOf("") }
     var capSlider by remember(dailyCapMb) { mutableFloatStateOf(dailyCapMb.toFloat()) }
+    var customCapText by remember(dailyCapMb) { mutableStateOf(if (dailyCapMb <= 0) "" else dailyCapMb.toString()) }
     var showContactQr by remember { mutableStateOf(false) }
     var showTotpSetup by remember { mutableStateOf(false) }
     var totpCode by remember { mutableStateOf("") }
@@ -626,16 +629,55 @@ fun SettingsScreen(
             }
         }
 
-        // Data caps
+        // Data caps (0 = Unlimited, no 50 MB ceiling!)
         ConstellationCard {
             SectionHeader(title = stringResource(R.string.settings_data_caps))
-            Text("Daily helper limit: ${capSlider.roundToInt()} MB", style = MaterialTheme.typography.bodyLarge)
-            Slider(
-                value = capSlider,
-                onValueChange = { capSlider = it },
-                onValueChangeFinished = { onDataCapChange(capSlider.roundToInt()) },
-                valueRange = 1f..50f,
-            )
+            val capLabel = when {
+                capSlider.roundToInt() <= 0 -> "Unlimited"
+                capSlider.roundToInt() >= 1024 -> "${"%.1f".format(capSlider / 1024f)} GB"
+                else -> "${capSlider.roundToInt()} MB"
+            }
+            Text("Daily helper limit: $capLabel", style = MaterialTheme.typography.bodyLarge)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Xs),
+                verticalArrangement = Arrangement.spacedBy(ConstellationSpacing.Xs),
+            ) {
+                listOf(5 to "5 MB", 50 to "50 MB", 250 to "250 MB", 1024 to "1 GB", 5120 to "5 GB", 0 to "Unlimited").forEach { (mb, label) ->
+                    FilterChip(
+                        selected = capSlider.roundToInt() == mb,
+                        onClick = {
+                            capSlider = mb.toFloat()
+                            customCapText = if (mb == 0) "" else mb.toString()
+                            onDataCapChange(mb)
+                        },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = customCapText,
+                    onValueChange = { txt -> customCapText = txt.filter { it.isDigit() }.take(7) },
+                    label = { Text("Custom MB (0 = unlimited)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedButton(
+                    onClick = {
+                        val mb = customCapText.toIntOrNull()?.coerceAtLeast(0) ?: 0
+                        capSlider = mb.toFloat()
+                        onDataCapChange(mb)
+                    },
+                    modifier = Modifier.heightIn(min = ConstellationSpacing.MinTouchTarget),
+                ) {
+                    Text("Apply")
+                }
+            }
         }
 
         // Direct APK self-sharing (real ephemeral LAN HTTP server!)

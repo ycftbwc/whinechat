@@ -524,7 +524,11 @@ fn handle_request_json(state: &SharedNodeState, line: &str, peer_bucket: &str) -
                 return serde_json::json!({ "ok": false, "error": "rate_limit" });
             }
             let max_mailbox_bytes = state.cfg.max_mailbox_mb * 1024 * 1024;
-            let max_daily_relay = state.cfg.max_daily_relay_mb * 1024 * 1024;
+            let max_daily_relay = if state.cfg.max_daily_relay_mb == 0 {
+                u64::MAX
+            } else {
+                state.cfg.max_daily_relay_mb.saturating_mul(1024 * 1024)
+            };
             let res = {
                 let Ok(db) = state.db.lock() else {
                     return serde_json::json!({ "ok": false, "error": "db_busy" });
@@ -576,7 +580,11 @@ fn handle_request_json(state: &SharedNodeState, line: &str, peer_bucket: &str) -
             }
             let relay_topic = format!("relay:{target}");
             let max_mailbox_bytes = state.cfg.max_mailbox_mb * 1024 * 1024;
-            let max_daily_relay = state.cfg.max_daily_relay_mb * 1024 * 1024;
+            let max_daily_relay = if state.cfg.max_daily_relay_mb == 0 {
+                u64::MAX
+            } else {
+                state.cfg.max_daily_relay_mb.saturating_mul(1024 * 1024)
+            };
             let res = {
                 let Ok(db) = state.db.lock() else {
                     return serde_json::json!({ "ok": false, "error": "db_busy" });

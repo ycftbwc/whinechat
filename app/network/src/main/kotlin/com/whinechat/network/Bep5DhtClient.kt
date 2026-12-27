@@ -68,6 +68,7 @@ object Bep5DhtClient {
     suspend fun probeAndQueryTopic(
         instances: List<InstanceEntry>,
         topicHex: String,
+        onDiscoveredRouter: (String) -> Unit = {},
     ): DhtProbeResult = withContext(Dispatchers.IO) {
         val routers = instances
             .filter { it.enabled && it.kind == "mainline_dht" }
@@ -100,8 +101,10 @@ object Bep5DhtClient {
                         val gResp = DatagramPacket(buf, buf.size)
                         runCatching {
                             sock.receive(gResp)
-                            val rawStr = String(buf, 0, gResp.length, Charsets.ISO_8859_1)
+                            val rawBytes = buf.copyOfRange(0, gResp.length)
+                            val rawStr = String(rawBytes, Charsets.ISO_8859_1)
                             if ("6:values" in rawStr) peerCount += 1
+                            parseCompactNodes(rawBytes).take(8).forEach(onDiscoveredRouter)
                         }
                     }
                 }
@@ -109,10 +112,46 @@ object Bep5DhtClient {
             if (anyOk && peerCount > 0) break
         }
         if (anyOk) {
-            DhtProbeResult(true, bestRtt, peerCount, "OK (${bestRtt}ms · $peerCount hits)")
+            DhtProbeResult(true, bestRtt, peerCount, "OK · $peerCount hits")
         } else {
             DhtProbeResult(false, 0, 0, "Unreachable")
         }
+    }
+
+    /** Parses BEP-5 compact `5:nodes<len>:<26*N bytes>` entries into `"ip:port"` strings. */
+    fun parseCompactNodes(bencode: ByteArray): List<String> {
+        val marker = "5:nodes".toByteArray(Charsets.ISO_8859_1)
+        val idx = indexOfSubarray(bencode, marker)
+        if (idx < 0) return emptyList()
+        var pos = idx + marker.size
+        var len = 0
+        while (pos < bencode.size && bencode[pos] in '0'.code.toByte()..'9'.code.toByte()) {
+            len = len * 10 + (bencode[pos] - '0'.code.toByte())
+            pos += 1
+        }
+        if (pos >= bencode.size || bencode[pos] != ':'.code.toByte() || len <= 0) return emptyList()
+        pos += 1
+        val end = (pos + len).coerceAtMost(bencode.size)
+        val out = mutableListOf<String>()
+        while (pos + 26 <= end) {
+            val ip = (0 until 4).joinToString(".") { (bencode[pos + 20 + it].toInt() and 0xFF).toString() }
+            val port = ((bencode[pos + 24].toInt() and 0xFF) shl 8) or (bencode[pos + 25].toInt() and 0xFF)
+            if (port in 1..65535 && !ip.startsWith("0.")) {
+                out += "$ip:$port"
+            }
+            pos += 26
+        }
+        return out
+    }
+
+    private fun indexOfSubarray(haystack: ByteArray, needle: ByteArray): Int {
+        outer@ for (i in 0..(haystack.size - needle.size)) {
+            for (j in needle.indices) {
+                if (haystack[i + j] != needle[j]) continue@outer
+            }
+            return i
+        }
+        return -1
     }
 
     private fun parseHostPort(raw: String): Pair<String, Int>? {

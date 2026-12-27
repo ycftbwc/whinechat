@@ -6,6 +6,7 @@ pub mod embedded_libp2p;
 pub mod embedded_tor;
 pub mod escalation;
 pub mod libp2p_overlay;
+pub mod pex_lsd;
 pub mod pool;
 pub mod reticulum;
 pub mod traits;
@@ -33,7 +34,8 @@ pub use carriers::{
 #[cfg(feature = "embedded-i2p")]
 pub use embedded_i2p::{i2p_start_embedded, i2p_status_json, i2p_stop_embedded};
 pub use embedded_libp2p::{
-    libp2p_poll_events, libp2p_publish, libp2p_start, libp2p_status_json, libp2p_stop,
+    libp2p_kad_get, libp2p_kad_put, libp2p_poll_events, libp2p_publish, libp2p_start,
+    libp2p_status_json, libp2p_stop,
 };
 #[cfg(feature = "embedded-tor")]
 pub use embedded_tor::{
@@ -41,6 +43,10 @@ pub use embedded_tor::{
 };
 pub use escalation::{classify_blocking, BlockingClass, EscalationController, FailureSignals};
 pub use libp2p_overlay::{build_overlay_swarm, OverlayConfig, WhineChatBehaviour, WhineChatBehaviourEvent};
+pub use pex_lsd::{
+    encode_lsd_announce, lsd_announce_topic, lsd_poll_peers_json, lsd_start, lsd_stop,
+    parse_lsd_announce, pex_decode_compact, pex_encode_compact,
+};
 pub use pool::{InstancePool, PublicInstance};
 pub use reticulum::{
     decode_reticulum_packet, encode_reticulum_packet, hdlc_decode, hdlc_encode,
@@ -57,11 +63,13 @@ pub use transports::{
 };
 #[cfg(feature = "webrtc")]
 pub use webrtc_dc::{
-    webrtc_accept_answer, webrtc_accept_offer, webrtc_close, webrtc_create_offer,
-    webrtc_poll_messages_json, webrtc_send_text, webrtc_status_json,
+    webrtc_accept_answer, webrtc_accept_offer, webrtc_add_remote_candidate, webrtc_close,
+    webrtc_create_offer, webrtc_poll_messages_json, webrtc_send_text, webrtc_status_json,
 };
 #[cfg(feature = "webtransport")]
-pub use webtransport_bridge::{send_webtransport_rpc, start_webtransport_server};
+pub use webtransport_bridge::{
+    send_webtransport_datagram, send_webtransport_rpc, start_webtransport_server,
+};
 
 #[cfg(test)]
 mod tests {

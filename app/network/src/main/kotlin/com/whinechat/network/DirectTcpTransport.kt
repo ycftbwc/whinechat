@@ -40,6 +40,8 @@ class DirectTcpTransport(
     private val localNegentropyItemsProvider: () -> String = { "[]" },
     private val onNegentropyDelta: (host: String, port: Int, haveIds: List<String>, needIds: List<String>) -> Unit = { _, _, _, _ -> },
     private val onPeerMlsKeyPackage: (peerPubHex: String, kpB64: String) -> Unit = { _, _ -> },
+    private val onPexPeersReceived: (peers: List<Pair<String, Int>>) -> Unit = {},
+    private val onInstanceGossipReceived: (entriesJson: String) -> Unit = {},
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private var serverSocket: ServerSocket? = null
@@ -138,6 +140,32 @@ class DirectTcpTransport(
                             }.toString(),
                         )
                     }
+                }
+
+                "pex" -> {
+                    val compactHex = obj["compact"]?.jsonPrimitive?.content.orEmpty()
+                    if (compactHex.isNotBlank()) {
+                        val decodedJson = NativeCryptoBridge.pexDecodeCompactJson(compactHex)
+                        runCatching {
+                            val added = json.parseToJsonElement(decodedJson).jsonObject["added"]?.jsonArray.orEmpty()
+                            val peers = added.take(32).mapNotNull { el ->
+                                val h = el.jsonObject["host"]?.jsonPrimitive?.content.orEmpty()
+                                val p = el.jsonObject["port"]?.jsonPrimitive?.intOrNull ?: 0
+                                if (h.isNotBlank() && p in 1..65535) h to p else null
+                            }
+                            if (peers.isNotEmpty()) onPexPeersReceived(peers)
+                        }
+                    }
+                }
+
+                "instance_gossip" -> {
+                    val cborB64 = obj["cbor"]?.jsonPrimitive?.content.orEmpty()
+                    val plain = if (cborB64.isNotBlank()) {
+                        NativeCryptoBridge.verifySignedCborRecordBase64(cborB64, minPowBits = 0, decompressPublic = true)
+                    } else {
+                        obj["entries"]?.jsonPrimitive?.content.orEmpty()
+                    }
+                    if (plain.startsWith("[")) onInstanceGossipReceived(plain)
                 }
 
                 "msg" -> {
@@ -321,6 +349,37 @@ class DirectTcpTransport(
             json.parseToJsonElement(resp).jsonObject["reachable"]?.jsonPrimitive?.content == "true"
         }.getOrDefault(false)
     }
+
+    suspend fun sendPexPeers(host: String, port: Int, peers: List<Pair<String, Int>>): Boolean =
+        withContext(Dispatchers.IO) {
+            if (peers.isEmpty()) return@withContext false
+            val addedJson = buildJsonArray {
+                peers.take(32).forEach { (h, p) ->
+                    add(
+                        buildJsonObject {
+                            put("host", h)
+                            put("port", p)
+                        },
+                    )
+                }
+            }.toString()
+            val compactHex = NativeCryptoBridge.pexEncodeCompactHex(addedJson, "[]")
+            if (compactHex.isBlank()) return@withContext false
+            val frame = buildJsonObject {
+                put("type", "pex")
+                put("compact", compactHex)
+            }.toString()
+            sendLine(host, port, frame)
+        }
+
+    suspend fun sendInstanceGossip(host: String, port: Int, cborB64: String, fallbackJson: String): Boolean =
+        withContext(Dispatchers.IO) {
+            val frame = buildJsonObject {
+                put("type", "instance_gossip")
+                if (cborB64.isNotBlank()) put("cbor", cborB64) else put("entries", fallbackJson)
+            }.toString()
+            sendLine(host, port, frame)
+        }
 
     suspend fun reconcileNegentropy(host: String, port: Int): Boolean = withContext(Dispatchers.IO) {
         val localItems = localNegentropyItemsProvider()

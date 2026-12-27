@@ -6,9 +6,6 @@ import android.net.NetworkCapabilities
 import com.whinechat.model.InstanceEntry
 import com.whinechat.model.ReachabilityClass
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -76,11 +73,14 @@ object StunReachabilityProber {
             )
         }
 
-        val results = coroutineScope {
-            stunServers.map { (host, port) ->
-                async(Dispatchers.IO) { runSingleStunProbe(host, port) }
-            }.awaitAll().filterNotNull()
-        }
+        val results = runCatching {
+            DatagramSocket().use { sharedSock ->
+                sharedSock.soTimeout = 2_000
+                stunServers.mapNotNull { (host, port) ->
+                    runSingleStunProbe(sharedSock, host, port)
+                }
+            }
+        }.getOrDefault(emptyList())
 
         if (results.isEmpty()) {
             return@withContext StunProbeResult(
@@ -124,12 +124,12 @@ object StunReachabilityProber {
             externalAddress = ext,
             medianLatencyMs = medianRtt,
             gatewayIp = gateway,
-            statusNote = "$ext (${medianRtt}ms)",
+            statusNote = ext,
             summary = summary,
         )
     }
 
-    private fun runSingleStunProbe(host: String, port: Int): Pair<String, Int>? = runCatching {
+    private fun runSingleStunProbe(sock: DatagramSocket, host: String, port: Int): Pair<String, Int>? = runCatching {
         val tx = ByteArray(12).also { SecureRandom().nextBytes(it) }
         val req = ByteArray(20)
         req[0] = 0x00
@@ -141,16 +141,13 @@ object StunReachabilityProber {
 
         val addr = InetAddress.getByName(host)
         val startNs = System.nanoTime()
-        DatagramSocket().use { sock ->
-            sock.soTimeout = 2_500
-            sock.send(DatagramPacket(req, req.size, addr, port))
-            val buf = ByteArray(512)
-            val resp = DatagramPacket(buf, buf.size)
-            sock.receive(resp)
-            val rttMs = ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceAtLeast(1)
-            val mapped = parseXorMappedIpv4(buf.copyOfRange(0, resp.length), tx) ?: return@runCatching null
-            mapped to rttMs
-        }
+        sock.send(DatagramPacket(req, req.size, addr, port))
+        val buf = ByteArray(512)
+        val resp = DatagramPacket(buf, buf.size)
+        sock.receive(resp)
+        val rttMs = ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceAtLeast(1)
+        val mapped = parseXorMappedIpv4(buf.copyOfRange(0, resp.length), tx) ?: return@runCatching null
+        mapped to rttMs
     }.getOrNull()
 
     /** Parses RFC 5389 XOR-MAPPED-ADDRESS (0x0020) IPv4 response. */

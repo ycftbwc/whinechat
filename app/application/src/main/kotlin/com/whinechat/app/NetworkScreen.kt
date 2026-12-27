@@ -5,10 +5,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,6 +35,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.whinechat.designsystem.ConstellationCard
 import com.whinechat.designsystem.ConstellationIcons
@@ -47,6 +50,7 @@ import com.whinechat.model.NetworkSnapshot
 import com.whinechat.model.NodeTier
 import com.whinechat.network.NetworkGatewayHelper
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NetworkScreen(
     snapshot: NetworkSnapshot,
@@ -150,17 +154,26 @@ fun NetworkScreen(
             Text(stringResource(R.string.network_active_connections), style = MaterialTheme.typography.titleMedium)
             snapshot.transports.forEach { t ->
                 val dot = if (t.working) extended.success else MaterialTheme.colorScheme.outline
+                val baseNote = when {
+                    t.working -> t.statusNote.ifBlank { "Active" }
+                    else -> t.blockedReason.ifBlank { t.statusNote }
+                }
+                val rightText = if (t.working && t.latencyMs > 0 && !baseNote.contains("ms", ignoreCase = true)) {
+                    "$baseNote · ${t.latencyMs}ms"
+                } else {
+                    baseNote
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 2.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .padding(vertical = 3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(0.56f),
                     ) {
                         Box(
                             modifier = Modifier
@@ -168,16 +181,21 @@ fun NetworkScreen(
                                 .clip(CircleShape)
                                 .background(dot),
                         )
-                        Text(text = t.displayName, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = t.displayName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                     Text(
-                        text = when {
-                            t.working && t.latencyMs > 0 -> "${t.statusNote.ifBlank { "OK" }} · ${t.latencyMs}ms"
-                            t.working -> t.statusNote.ifBlank { "Active" }
-                            else -> t.blockedReason.ifBlank { t.statusNote }
-                        },
+                        text = rightText,
                         style = MaterialTheme.typography.labelSmall,
                         color = if (t.working) extended.success else MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.End,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(0.44f),
                     )
                 }
             }
@@ -310,11 +328,10 @@ fun NetworkScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text("Preferred transport", style = MaterialTheme.typography.labelSmall)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Xs),
+                        verticalArrangement = Arrangement.spacedBy(ConstellationSpacing.Xs),
                     ) {
                         ForcedTransportMode.entries.forEach { fm ->
                             FilterChip(

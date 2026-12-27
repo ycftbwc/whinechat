@@ -22,6 +22,7 @@ ALLOWED_UNUSED_FFI = {
     "i2p_stop_embedded",
     "webrtc_close",
     "reticulum_stop",
+    "lsd_stop",
 }
 
 def snake_to_camel(name: str) -> str:

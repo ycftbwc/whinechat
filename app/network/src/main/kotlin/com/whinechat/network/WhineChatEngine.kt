@@ -241,7 +241,8 @@ class LocalOfflineEngine : WhineChatEngine {
     }
 
     override suspend fun setDailyDataCapMb(megabytes: Int) {
-        _snapshot.update { it.copy(dailyDataCapBytes = megabytes.coerceAtLeast(1) * 1024L * 1024L) }
+        val clean = megabytes.coerceAtLeast(0)
+        _snapshot.update { it.copy(dailyDataCapBytes = clean.toLong() * 1024L * 1024L) }
     }
 
     override suspend fun setGhostMode(enabled: Boolean, passiveForward: Boolean) {

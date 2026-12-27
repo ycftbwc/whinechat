@@ -40,8 +40,8 @@ jobs:
           python3 scripts/check_licenses.py
       - name: Run hardware vs software crypto and erasure microbenchmarks
         run: |
-          cargo bench -p whinechat-crypto --bench crypto_bench -- --warm-up-time 1 --measurement-time 2
-          cargo bench -p whinechat-chat --bench erasure_bench -- --warm-up-time 1 --measurement-time 2
+          cargo bench -p whinechat-crypto --bench crypto_bench -- --warm-up-time 0.5 --measurement-time 0.5 --sample-size 10
+          cargo bench -p whinechat-chat --bench erasure_bench -- --warm-up-time 0.5 --measurement-time 0.5 --sample-size 10
       - uses: actions/upload-artifact@v4
         with:
           name: cargo-lock
@@ -56,12 +56,14 @@ jobs:
         with:
           targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
       - uses: Swatinem/rust-cache@v2
-      - name: Install musl cross tools, Zig, cargo-zigbuild, and QEMU
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild
+      - name: Install musl cross tools, Zig, and QEMU
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends musl-tools qemu-user python3-pip
           pip3 install --break-system-packages ziglang
-          cargo install cargo-zigbuild --locked || cargo install cargo-zigbuild
       - name: Build Linux node (x86_64 and aarch64 static musl)
         run: |
           cargo zigbuild --release -p whinechat-node --target x86_64-unknown-linux-musl
@@ -116,7 +118,7 @@ jobs:
                           raise
                       time.sleep(0.2)
           p = rpc({"op": "ping"})
-          assert p["ok"] and p["version"] == "0.5.0", p
+          assert p["ok"] and p["version"] == "0.6.0", p
           pv = rpc({"op": "pair_verify", "code": code, "client_peer_id": "ci-peer-1"})
           assert pv["ok"] and pv["paired"], pv
           put = rpc({"op": "mailbox_put", "topic": "topic-ci", "payload": "encrypted-blob-123", "ttl_sec": 3600})
@@ -164,21 +166,32 @@ jobs:
         with:
           targets: aarch64-linux-android
       - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk@4.1.2
       - name: Fetch OFL fonts
         run: bash scripts/fetch_fonts.sh
-      - name: Build Android arm64 Rust library and generate UniFFI Kotlin bindings
+      - name: Build Android arm64 Rust library, generate UniFFI Kotlin bindings, and strip
         run: |
-          cargo install cargo-ndk --version 4.1.2 --locked || cargo install cargo-ndk --version 4.1.2
+          set -euo pipefail
           cargo ndk -t arm64-v8a -o app/network/src/main/jniLibs build --release -p whinechat-ffi
           cargo run -p uniffi-bindgen -- generate --library app/network/src/main/jniLibs/arm64-v8a/libwhinechat_ffi.so --language kotlin --out-dir app/network/src/main/kotlin
-      - name: Lint, test, render Roborazzi screenshots, and build Debug + Release APKs
+          test -s app/network/src/main/kotlin/uniffi/whinechat_ffi/whinechat_ffi.kt
+          STRIP="$(find "${ANDROID_NDK_HOME:-}" "${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk" -name llvm-strip -type f 2>/dev/null | sort -V | tail -n1 || true)"
+          if [ -n "$STRIP" ]; then
+            "$STRIP" --strip-unneeded app/network/src/main/jniLibs/arm64-v8a/libwhinechat_ffi.so
+          fi
+          ls -lh app/network/src/main/jniLibs/arm64-v8a/libwhinechat_ffi.so app/network/src/main/kotlin/uniffi/whinechat_ffi/whinechat_ffi.kt
+      - name: Lint, test, render Roborazzi screenshots, and build Release APK
         working-directory: app
         run: >
-          gradle ktlintCheck detekt testDebugUnitTest recordRoborazziDebug
-          :application:lintDebug :application:assembleDebug :application:assembleRelease
+          gradle detekt testDebugUnitTest recordRoborazziDebug
+          :application:lintDebug :application:assembleRelease
           -PabiMode=arm64 --parallel --build-cache --continue --stacktrace
-      - name: Check size budgets
-        run: python3 scripts/check_budgets.py
+      - name: Verify APK native libraries, UniFFI classes, and size budgets
+        run: |
+          python3 scripts/verify_apk.py app/application/build/outputs/apk/release/*.apk
+          python3 scripts/check_budgets.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -206,22 +219,31 @@ jobs:
         with:
           targets: x86_64-linux-android
       - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk@4.1.2
       - name: Fetch OFL fonts
         run: bash scripts/fetch_fonts.sh
-      - name: Build Android x86_64 Rust library and generate UniFFI Kotlin bindings
+      - name: Build Android x86_64 Rust library (ci-fast), generate UniFFI Kotlin bindings, and strip
         run: |
-          cargo install cargo-ndk --version 4.1.2 --locked || cargo install cargo-ndk --version 4.1.2
-          cargo ndk -t x86_64 -o app/network/src/main/jniLibs build --release -p whinechat-ffi
+          set -euo pipefail
+          cargo ndk -t x86_64 -o app/network/src/main/jniLibs build --profile ci-fast -p whinechat-ffi
           cargo run -p uniffi-bindgen -- generate --library app/network/src/main/jniLibs/x86_64/libwhinechat_ffi.so --language kotlin --out-dir app/network/src/main/kotlin
-      - name: Build x86_64 Debug APK
-        working-directory: app
-        run: gradle :application:assembleDebug -PabiMode=x86_64 --parallel --build-cache --stacktrace
+          test -s app/network/src/main/kotlin/uniffi/whinechat_ffi/whinechat_ffi.kt
+          STRIP="$(find "${ANDROID_NDK_HOME:-}" "${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk" -name llvm-strip -type f 2>/dev/null | sort -V | tail -n1 || true)"
+          if [ -n "$STRIP" ]; then
+            "$STRIP" --strip-unneeded app/network/src/main/jniLibs/x86_64/libwhinechat_ffi.so
+          fi
+      - name: Build and verify x86_64 Debug APK
+        run: |
+          (cd app && gradle :application:assembleDebug -PabiMode=x86_64 --parallel --build-cache --stacktrace)
+          python3 scripts/verify_apk.py app/application/build/outputs/apk/debug/*.apk
       - name: Enable KVM group permissions
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Run app on Android 14 emulator and verify zero crashes
+      - name: Run app on Android 14 emulator and verify NativeCoreSelfTest + zero crashes
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34

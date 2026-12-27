@@ -77,7 +77,7 @@ object BtTrackerRendezvous {
                                 }
                             }
                         }.getOrNull()
-                        if (res != null) return@withContext TrackerProbeResult(true, res, "UDP tracker (${res}ms)")
+                        if (res != null) return@withContext TrackerProbeResult(true, res, "UDP tracker")
                     }
                 } else if (addr.startsWith("http://") || addr.startsWith("https://")) {
                     val res = runCatching {
@@ -93,7 +93,7 @@ object BtTrackerRendezvous {
                             }
                         }
                     }.getOrNull()
-                    if (res != null) return@withContext TrackerProbeResult(true, res, "HTTP tracker (${res}ms)")
+                    if (res != null) return@withContext TrackerProbeResult(true, res, "HTTP tracker")
                 }
             }
             TrackerProbeResult(false, 0, "Trackers unreachable")

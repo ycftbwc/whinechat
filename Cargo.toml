@@ -14,7 +14,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 authors = ["WhineChat Contributors"]
@@ -76,7 +76,7 @@ openmls = "0.10.0"
 openmls_rust_crypto = "0.7.0"
 openmls_basic_credential = "0.7.0"
 tls_codec = { version = "0.5", features = ["derive", "mls"] }
-arti-client = { version = "0.49.0", default-features = false, features = ["tokio", "rustls", "static-sqlite"] }
+arti-client = { version = "0.49.0", default-features = false, features = ["tokio", "rustls", "static-sqlite", "onion-service-client", "bridge-client"] }
 tor-rtcompat = { version = "0.49.0", default-features = false, features = ["tokio", "rustls"] }
 str0m = { version = "0.26.0", default-features = false, features = ["rust-crypto"] }
 wtransport = { version = "0.7.2", default-features = false, features = ["ring", "quinn", "self-signed", "dangerous-configuration"] }
@@ -101,5 +101,12 @@ whinechat-node-core = { path = "core/whinechat-node-core" }
 opt-level = "z"
 lto = "thin"
 codegen-units = 1
-strip = "symbols"
+strip = "debuginfo"
 panic = "abort"
+
+[profile.ci-fast]
+inherits = "release"
+opt-level = 1
+lto = false
+codegen-units = 16
+strip = "debuginfo"

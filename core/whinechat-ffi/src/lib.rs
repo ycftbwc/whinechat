@@ -1176,6 +1176,132 @@ pub fn reticulum_status_json() -> String {
     whinechat_transport::reticulum_status_json()
 }
 
+// ============================================================================
+// v0.6.0: BEP-14 LSD, BEP-11 PEX, universal instance gossip, OpenMLS external
+// join, libp2p Kad put/get, WebTransport datagrams, and WebRTC trickle ICE.
+// ============================================================================
+
+#[uniffi::export]
+pub fn lsd_start(service_port: i32, cookie: String) -> i32 {
+    whinechat_transport::lsd_start(service_port.clamp(1, 65535) as u16, &cookie)
+        .map(|p| p as i32)
+        .unwrap_or(-1)
+}
+
+#[uniffi::export]
+pub fn lsd_announce_topic(infohash_hex: String, target_addr: String) -> bool {
+    let target = (!target_addr.trim().is_empty()).then_some(target_addr.trim());
+    whinechat_transport::lsd_announce_topic(&infohash_hex, target)
+}
+
+#[uniffi::export]
+pub fn lsd_poll_peers_json() -> String {
+    whinechat_transport::lsd_poll_peers_json()
+}
+
+#[uniffi::export]
+pub fn lsd_stop() {
+    whinechat_transport::lsd_stop();
+}
+
+fn parse_ip_port_list(json_str: &str) -> Vec<(std::net::Ipv4Addr, u16)> {
+    let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(json_str) else {
+        return Vec::new();
+    };
+    arr.into_iter()
+        .filter_map(|item| {
+            let host = item.get("host")?.as_str()?.parse::<std::net::Ipv4Addr>().ok()?;
+            let port = item.get("port")?.as_u64()? as u16;
+            (port > 0).then_some((host, port))
+        })
+        .collect()
+}
+
+#[uniffi::export]
+pub fn pex_encode_compact_hex(added_json: String, dropped_json: String) -> String {
+    let added = parse_ip_port_list(&added_json);
+    let dropped = parse_ip_port_list(&dropped_json);
+    hex::encode(whinechat_transport::pex_encode_compact(&added, &dropped))
+}
+
+#[uniffi::export]
+pub fn pex_decode_compact_json(encoded_hex: String) -> String {
+    let Ok(raw) = hex::decode(encoded_hex.trim()) else {
+        return r#"{"added":[],"dropped":[]}"#.to_string();
+    };
+    let (added, dropped) = whinechat_transport::pex_decode_compact(&raw);
+    let to_json = |v: Vec<(std::net::Ipv4Addr, u16)>| -> Vec<serde_json::Value> {
+        v.into_iter()
+            .map(|(ip, port)| serde_json::json!({ "host": ip.to_string(), "port": port }))
+            .collect()
+    };
+    serde_json::json!({ "added": to_json(added), "dropped": to_json(dropped) }).to_string()
+}
+
+#[uniffi::export]
+pub fn pool_export_gossip_json(max_per_kind: i32) -> String {
+    let pool = instance_pool().lock();
+    let list = pool.export_gossip_entries(max_per_kind.clamp(1, 20) as usize);
+    serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_string())
+}
+
+#[uniffi::export]
+pub fn pool_ingest_gossip_json(entries_json: String, max_total: i32) -> i32 {
+    let Ok(list) = serde_json::from_str::<Vec<whinechat_transport::PublicInstance>>(&entries_json)
+    else {
+        return 0;
+    };
+    let mut pool = instance_pool().lock();
+    pool.ingest_gossip_entries(list, max_total.clamp(50, 1000) as usize) as i32
+}
+
+#[uniffi::export]
+pub fn mls_export_group_info(seed_hex: String, group_id: String) -> String {
+    whinechat_chat::mls_export_group_info(&seed_hex, &group_id).unwrap_or_default()
+}
+
+#[uniffi::export]
+pub fn mls_join_external(
+    seed_hex: String,
+    display_name: String,
+    group_id: String,
+    group_info_b64: String,
+) -> String {
+    match whinechat_chat::mls_join_external(&seed_hex, &display_name, &group_id, &group_info_b64) {
+        Ok(res) => serde_json::json!({
+            "ok": true,
+            "commit_b64": res.commit_b64,
+            "epoch": res.epoch as i64,
+        })
+        .to_string(),
+        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+    }
+}
+
+#[uniffi::export]
+pub fn libp2p_kad_put(key: String, value: String) -> bool {
+    whinechat_transport::libp2p_kad_put(&key, &value)
+}
+
+#[uniffi::export]
+pub fn libp2p_kad_get(key: String) -> bool {
+    whinechat_transport::libp2p_kad_get(&key)
+}
+
+#[uniffi::export]
+pub fn webtransport_send_datagram_blocking(url: String, payload: String) -> String {
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+        return String::new();
+    };
+    rt.block_on(whinechat_transport::send_webtransport_datagram(&url, &payload))
+        .unwrap_or_default()
+}
+
+#[uniffi::export]
+pub fn webrtc_add_remote_candidate(peer_id: String, candidate_sdp: String) -> bool {
+    whinechat_transport::webrtc_add_remote_candidate(&peer_id, &candidate_sdp).is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

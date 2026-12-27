@@ -12,18 +12,27 @@ data class CarriedBundle(
 )
 
 /**
- * Bounded Store-Carry-Forward (SCF) pool for Helper phones. Enforces a hard
- * daily byte budget (default 5 MB), TTL expiration, hop decrementing, message
- * deduplication, and oldest-first fair eviction.
+ * Bounded Store-Carry-Forward (SCF) pool for Helper phones. Supports custom
+ * byte budgets or unlimited (`<= 0L`, capped only by a generous 512 MiB memory
+ * safety guard), TTL expiration, hop decrementing, deduplication, and oldest-
+ * first fair eviction.
  */
 class MeshBundlePool(
-    private val maxPoolBytes: Long = 5L * 1024L * 1024L,
+    @Volatile var maxPoolBytes: Long = 5L * 1024L * 1024L,
 ) {
+    private val unlimitedSafetyCeilingBytes = 512L * 1024L * 1024L
     private val bundles = ConcurrentHashMap<String, CarriedBundle>()
     @Volatile var totalBytesCarriedToday: Long = 0L
         private set
     @Volatile var totalCountCarried: Int = 0
         private set
+
+    fun updateMaxPoolBytes(bytes: Long) {
+        maxPoolBytes = bytes.coerceAtLeast(0L)
+    }
+
+    private fun effectiveMaxBytes(): Long =
+        if (maxPoolBytes <= 0L) unlimitedSafetyCeilingBytes else maxPoolBytes
 
     @Synchronized
     fun addBundle(
@@ -38,9 +47,10 @@ class MeshBundlePool(
         if (id.isBlank() || hopLimit <= 0 || payloadBytes.isEmpty()) return false
         if (bundles.containsKey(id)) return false
         val size = payloadBytes.size.toLong()
-        if (size > maxPoolBytes) return false
+        val limit = effectiveMaxBytes()
+        if (size > limit) return false
 
-        while (currentPoolBytes() + size > maxPoolBytes) {
+        while (currentPoolBytes() + size > limit) {
             val victim = bundles.values.minByOrNull { it.createdEpochSec } ?: break
             bundles.remove(victim.id)
         }

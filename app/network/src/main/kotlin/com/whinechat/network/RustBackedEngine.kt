@@ -11,6 +11,7 @@ import android.net.NetworkRequest
 import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
+import android.util.Log
 import androidx.core.content.ContextCompat
 import com.whinechat.data.OutboxDao
 import com.whinechat.data.OutboxEntity
@@ -184,7 +185,12 @@ class RustBackedEngine(
                 peerLanEndpoints[peer.publicKeyHex] = host to port
                 recordDiscoveredPeer(cleanPeer)
                 refreshMailboxSubscriptions()
-                scope.launch { directTcp.reconcileNegentropy(host, port) }
+                scope.launch {
+                    directTcp.reconcileNegentropy(host, port)
+                    val knownLan = peerLanEndpoints.values.filter { it.first != host || it.second != port }.take(16)
+                    if (knownLan.isNotEmpty()) directTcp.sendPexPeers(host, port, knownLan)
+                    shareInstanceGossipToLanPeer(host, port)
+                }
             },
             onIncomingEnvelope = { envJson, remoteHost ->
                 handleIncomingEnvelope(envJson, "Direct local ($remoteHost)")
@@ -208,6 +214,26 @@ class RustBackedEngine(
                 }
             },
             onPeerMlsKeyPackage = { pub, kp -> peerMlsKeyPackages[pub] = kp },
+            onPexPeersReceived = { peers ->
+                val me = localProfile ?: return@DirectTcpTransport
+                peers.take(12).forEach { (h, p) ->
+                    if (h != directTcp.localLanIp || p != directTcp.listeningPort) {
+                        scope.launch {
+                            directTcp.sendHello(
+                                host = h,
+                                port = p,
+                                ed25519Hex = me.publicKeyHex,
+                                x25519Hex = me.x25519PublicKeyHex,
+                                displayName = me.displayName,
+                                shortFingerprint = me.shortFingerprint,
+                                publicTags = localPublicTags,
+                                mlsKeyPackageB64 = localMlsKeyPackageB64,
+                            )
+                        }
+                    }
+                }
+            },
+            onInstanceGossipReceived = { entriesJson -> ingestGossipedInstances(entriesJson) },
         )
     }
 
@@ -276,6 +302,10 @@ class RustBackedEngine(
                 updateTransport("nostr", connected > 0, latencyMs, note)
                 _snapshot.update { it.copy(internetBridgesKnown = connected) }
                 if (connected > 0 && !ghostModeActive && forcedTransport != ForcedTransportMode.LOCAL_ONLY) {
+                    dnsFailures.set(0)
+                    tlsResets.set(0)
+                    tcpDrops.set(0)
+                    updateEscalation(allEgressDead = false)
                     val me = localProfile
                     if (me != null) {
                         nostrTransport.publishPresence(
@@ -294,6 +324,19 @@ class RustBackedEngine(
             onFailureSignal = { d, t, tcp -> recordFailureSignal(d, t, tcp) },
             onDiscoveredRelayUrl = { url -> onDiscoveredInstance?.invoke("nostr", url) },
             onPeerMlsKeyPackage = { pub, kp -> peerMlsKeyPackages[pub] = kp },
+            onNegentropyMessage = { _, msgHex ->
+                val localItems = buildNegentropyItemsJson()
+                val deltaJson = NativeCryptoBridge.negentropyReconcileIdsJson(localItems, msgHex)
+                runCatching {
+                    val have = json.parseToJsonElement(deltaJson).jsonObject["have"]?.jsonArray.orEmpty()
+                    have.take(8).forEach { el ->
+                        val idHex = el.jsonPrimitive.content
+                        outboxQueue.values.firstOrNull { sha256Hex(it.msgId) == idHex }?.let { item ->
+                            nostrTransport.publishEncryptedEnvelope(item.topic, item.msgId, item.envelopeJson)
+                        }
+                    }
+                }
+            },
         )
     }
 
@@ -308,6 +351,10 @@ class RustBackedEngine(
             runCatching {
                 dao.purgeExpired(System.currentTimeMillis() / 1000L)
                 dao.getPending().forEach { e ->
+                    if (e.envelopeJson.isBlank()) {
+                        dao.delete(e.messageId)
+                        return@forEach
+                    }
                     outboxQueue[e.messageId] = QueuedOutboxItem(
                         msgId = e.messageId,
                         threadId = e.threadId,
@@ -358,6 +405,10 @@ class RustBackedEngine(
         }
         val coreLabel = "Rust core ${NativeCryptoBridge.coreVersion()} · " +
             if (NativeCryptoBridge.hardwareAesEnabled()) "HW AES-256-GCM" else "ChaCha20-Poly1305"
+        Log.i(
+            "WhineChatCore",
+            "core=${NativeCryptoBridge.coreVersion()} native=${NativeCryptoBridge.isNativeActive} hwAes=${NativeCryptoBridge.hardwareAesEnabled()}",
+        )
         _snapshot.update {
             it.copy(
                 coreInfo = coreLabel,
@@ -442,7 +493,11 @@ class RustBackedEngine(
     private suspend fun probeSecondaryTransports() {
         val day = System.currentTimeMillis() / 1000L / 86_400L
         val rndTopic = NativeCryptoBridge.deriveRendezvousTopicHex(localPublicTags.firstOrNull() ?: "whinechat", null, day)
-        val dht = Bep5DhtClient.probeAndQueryTopic(activeInstances, rndTopic)
+        val dht = Bep5DhtClient.probeAndQueryTopic(
+            instances = activeInstances,
+            topicHex = rndTopic,
+            onDiscoveredRouter = { routerAddr -> onDiscoveredInstance?.invoke("mainline_dht", routerAddr) },
+        )
         updateTransport("dht", dht.working, dht.latencyMs, dht.note)
 
         val tr = BtTrackerRendezvous.probeTrackers(activeInstances, rndTopic)
@@ -485,6 +540,17 @@ class RustBackedEngine(
             } else {
                 updateTransport("reticulum", false, 0, if (NativeCryptoBridge.isNativeActive) "Standby" else "Needs native core")
             }
+            val listenPort = directTcp.listeningPort.takeIf { it > 0 } ?: 4001
+            val cookie = localProfile?.publicKeyHex?.take(12).orEmpty().ifBlank { "whinechat" }
+            val lsdPort = NativeCryptoBridge.lsdStart(listenPort, cookie)
+            if (lsdPort > 0) {
+                val day = System.currentTimeMillis() / 1000L / 86_400L
+                val ih = NativeCryptoBridge.deriveRendezvousTopicHex(localPublicTags.firstOrNull() ?: "whinechat", null, day)
+                NativeCryptoBridge.lsdAnnounceTopic(ih, "")
+                updateTransport("lsd_pex", true, 0, "Active (multicast :$lsdPort)")
+            } else {
+                updateTransport("lsd_pex", false, 0, if (NativeCryptoBridge.isNativeActive) "Standby" else "Needs native core")
+            }
             if (maxResistanceEnabled || forcedTransport == ForcedTransportMode.TOR_SOCKS5) {
                 ensureEmbeddedPrivacyRouters(ctx)
             }
@@ -498,7 +564,72 @@ class RustBackedEngine(
                     if (lpEvents != "[]") {
                         json.parseToJsonElement(lpEvents).jsonArray.forEach { el ->
                             val msg = el.jsonPrimitive.content
-                            if (msg.startsWith("{")) handleIncomingEnvelope(msg, "Peer mesh overlay")
+                            if (msg.startsWith("{")) {
+                                val evObj = runCatching { json.parseToJsonElement(msg).jsonObject }.getOrNull()
+                                when (evObj?.get("type")?.jsonPrimitive?.content) {
+                                    "learned_instance" -> {
+                                        val kind = evObj["kind"]?.jsonPrimitive?.content.orEmpty()
+                                        val addr = evObj["address"]?.jsonPrimitive?.content.orEmpty()
+                                        if (kind.isNotBlank() && addr.isNotBlank()) {
+                                            ingestGossipedInstances(
+                                                buildJsonArray {
+                                                    add(
+                                                        buildJsonObject {
+                                                            put("id", "$kind:${addr.take(48)}")
+                                                            put("kind", kind)
+                                                            put("address", addr)
+                                                            put("operator", "libp2p")
+                                                            put("enabled", true)
+                                                            put("userAdded", false)
+                                                        },
+                                                    )
+                                                }.toString(),
+                                            )
+                                        }
+                                    }
+
+                                    "kad_record" -> {
+                                        val key = evObj["key"]?.jsonPrimitive?.content.orEmpty()
+                                        val value = evObj["value"]?.jsonPrimitive?.content.orEmpty()
+                                        if (key.startsWith("wc/mls/") && value.isNotBlank()) {
+                                            val gid = key.removePrefix("wc/mls/")
+                                            handleIncomingEnvelope(
+                                                buildJsonObject {
+                                                    put("type", "mls_group_info")
+                                                    put("id", "kad-gi-$gid")
+                                                    put("group_id", gid)
+                                                    put("group_info", value)
+                                                }.toString(),
+                                                "Peer mesh overlay",
+                                            )
+                                        }
+                                    }
+
+                                    else -> handleIncomingEnvelope(msg, "Peer mesh overlay")
+                                }
+                            }
+                        }
+                    }
+                    val lsdPeers = NativeCryptoBridge.lsdPollPeersJson()
+                    if (lsdPeers != "[]") {
+                        val me = localProfile
+                        if (me != null) {
+                            json.parseToJsonElement(lsdPeers).jsonArray.forEach { el ->
+                                val h = el.jsonObject["host"]?.jsonPrimitive?.content.orEmpty()
+                                val p = el.jsonObject["port"]?.jsonPrimitive?.intOrNull ?: 0
+                                if (h.isNotBlank() && p in 1..65535 && (h != directTcp.localLanIp || p != directTcp.listeningPort)) {
+                                    directTcp.sendHello(
+                                        host = h,
+                                        port = p,
+                                        ed25519Hex = me.publicKeyHex,
+                                        x25519Hex = me.x25519PublicKeyHex,
+                                        displayName = me.displayName,
+                                        shortFingerprint = me.shortFingerprint,
+                                        publicTags = localPublicTags,
+                                        mlsKeyPackageB64 = localMlsKeyPackageB64,
+                                    )
+                                }
+                            }
                         }
                     }
                     val rtcMsgs = NativeCryptoBridge.webrtcPollMessagesJson()
@@ -666,6 +797,42 @@ class RustBackedEngine(
         NativeCryptoBridge.poolSyncInstancesJson(arr)
     }
 
+    private suspend fun shareInstanceGossipToLanPeer(host: String, port: Int) {
+        val exported = NativeCryptoBridge.poolExportGossipJson(3)
+        if (exported == "[]" || exported.isBlank()) return
+        val cbor = if (localSeedHex.length == 64) {
+            val now = System.currentTimeMillis() / 1000L
+            NativeCryptoBridge.encodeSignedCborRecordBase64(
+                seedHex = localSeedHex,
+                kindIndex = 0,
+                lamportTs = now,
+                createdEpochSec = now,
+                ttlSec = 86_400L,
+                payloadUtf8 = exported,
+                powBits = 0,
+                compressPublic = true,
+            )
+        } else {
+            ""
+        }
+        directTcp.sendInstanceGossip(host, port, cbor, exported)
+    }
+
+    private fun ingestGossipedInstances(entriesJson: String) {
+        val added = NativeCryptoBridge.poolIngestGossipJson(entriesJson, 400)
+        if (added <= 0) return
+        runCatching {
+            json.parseToJsonElement(entriesJson).jsonArray.forEach { el ->
+                val obj = el.jsonObject
+                val kind = obj["kind"]?.jsonPrimitive?.content.orEmpty()
+                val address = obj["address"]?.jsonPrimitive?.content.orEmpty()
+                if (kind.isNotBlank() && address.isNotBlank()) {
+                    onDiscoveredInstance?.invoke(kind, address)
+                }
+            }
+        }
+    }
+
     override suspend fun configureIdentity(seedHex: String, profile: IdentityProfile, publicTags: List<String>) {
         if (context == null) return
         localSeedHex = seedHex
@@ -741,6 +908,17 @@ class RustBackedEngine(
                 }
             }
         }
+        val groupInfoB64 = NativeCryptoBridge.mlsExportGroupInfo(localSeedHex, groupId)
+        if (groupInfoB64.isNotBlank()) {
+            NativeCryptoBridge.libp2pKadPut("wc/mls/$groupId", groupInfoB64)
+            val giEnv = buildJsonObject {
+                put("type", "mls_group_info")
+                put("id", "mlsgi-$groupId-${System.currentTimeMillis()}")
+                put("group_id", groupId)
+                put("group_info", groupInfoB64)
+            }.toString()
+            nostrTransport.publishEncryptedEnvelope("grp-$groupId", "mlsgi-$groupId", giEnv)
+        }
         return true
     }
 
@@ -767,11 +945,20 @@ class RustBackedEngine(
         if (!NativeCryptoBridge.isNativeActive) return false
         val offer = NativeCryptoBridge.webrtcCreateOffer(peerKeyHex, directTcp.localLanIp)
         if (offer.isBlank()) return false
+        val extAddr = _snapshot.value.externalAddress
+        val candidate = if (extAddr.contains(':')) {
+            val h = extAddr.substringBefore(':')
+            val p = extAddr.substringAfter(':')
+            "candidate:1 1 udp 1686052607 $h $p typ srflx"
+        } else {
+            ""
+        }
         val env = buildJsonObject {
             put("type", "webrtc_offer")
             put("id", "rtco-${System.currentTimeMillis()}")
             put("from", localProfile?.publicKeyHex.orEmpty())
             put("sdp", offer)
+            if (candidate.isNotBlank()) put("candidate", candidate)
         }.toString()
         val lan = peerLanEndpoints[peerKeyHex]
         val lanOk = if (lan != null) directTcp.sendEnvelope(lan.first, lan.second, env) else false
@@ -1089,6 +1276,11 @@ class RustBackedEngine(
         val finalReach = if (dialbackHits >= 2) ReachabilityClass.PUBLIC_IPV4 else result.reachability
 
         updateTransport("stun", result.working, result.medianLatencyMs, result.statusNote)
+        if (result.working) {
+            dnsFailures.set(0)
+            tlsResets.set(0)
+            tcpDrops.set(0)
+        }
         _snapshot.update {
             it.copy(
                 isOnline = result.online,
@@ -1256,6 +1448,23 @@ class RustBackedEngine(
             envelope = buildFallbackBoxEnvelope(msgId, threadId, isGroup, targetKeyOrGroupId, sharedKey, senderKeyHex, me, senderName, body, sequenceNumber, nowSec)
         }
 
+        // Never enqueue blank envelopes (prevents stuck QUEUED messages when native core / key is missing).
+        if (envelope.isBlank()) {
+            return ChatMessage(
+                id = msgId,
+                threadId = threadId,
+                senderKeyHex = senderKeyHex,
+                senderName = senderName,
+                body = body,
+                sequenceNumber = sequenceNumber,
+                isOutgoing = true,
+                deliveryState = DeliveryState.FAILED,
+                transportLabel = if (!NativeCryptoBridge.isNativeActive) "Needs native core" else "Missing encryption key",
+                mailboxCopies = 0,
+                createdAtEpochSec = nowSec,
+            )
+        }
+
         // Persist in Room SQLCipher outbox BEFORE any network I/O so messages survive crashes/reboots.
         val queuedItem = QueuedOutboxItem(msgId, threadId, targetKeyOrGroupId, isGroup, topic, envelope, 0, nowSec + 15L)
         outboxQueue[msgId] = queuedItem
@@ -1281,6 +1490,7 @@ class RustBackedEngine(
         var copies = 0
 
         if (envelope.isNotBlank()) {
+            if (isGroup) NativeCryptoBridge.libp2pKadGet("wc/mls/$targetKeyOrGroupId")
             val lan = if (!isGroup) peerLanEndpoints[targetKeyOrGroupId] else null
             val lanSent = if (lan != null) directTcp.sendEnvelope(lan.first, lan.second, envelope) else false
             if (lanSent) copies += 1
@@ -1481,7 +1691,7 @@ class RustBackedEngine(
         val now = System.currentTimeMillis() / 1000L
         var remaining = 0
         outboxQueue.values.toList().forEach { item ->
-            if (item.expiresEpochSec <= now) {
+            if (item.envelopeJson.isBlank() || item.expiresEpochSec <= now) {
                 outboxQueue.remove(item.msgId)
                 runCatching { outboxDao?.delete(item.msgId) }
                 return@forEach
@@ -1541,6 +1751,11 @@ class RustBackedEngine(
             }
         }
         var anyOk = false
+        val localItems = buildNegentropyItemsJson()
+        val negInitHex = NativeCryptoBridge.negentropyInitiateHex(localItems)
+        if (negInitHex.isNotBlank()) {
+            nostrTransport.sendNegentropySync("wc-neg-sync", "dm-${me.publicKeyHex.take(16)}", negInitHex)
+        }
         for (t in topics.take(12)) {
             val blobs = ntfyTransport.pollTopic(activeInstances, t)
             if (blobs.isNotEmpty()) {
@@ -1583,6 +1798,7 @@ class RustBackedEngine(
             if (wtResp.contains("\"ok\":true")) {
                 updateTransport("webtransport", true, 0, "Node HTTP/3 ready")
             }
+            NativeCryptoBridge.webtransportSendDatagramBlocking("https://${hp.first}:${hp.second + 2}", """{"op":"ping"}""")
             val (ok, rtt, blobs) = directTcp.pingNode(hp.first, hp.second)
             out[code] = ok to rtt
             onNodeHealthUpdated?.invoke(code, ok, rtt, blobs)
@@ -1702,8 +1918,10 @@ class RustBackedEngine(
         if (type == "webrtc_offer") {
             val from = obj["from"]?.jsonPrimitive?.content.orEmpty()
             val sdp = obj["sdp"]?.jsonPrimitive?.content.orEmpty()
+            val candidate = obj["candidate"]?.jsonPrimitive?.content.orEmpty()
             if (from.isNotBlank() && sdp.isNotBlank()) {
                 val answer = NativeCryptoBridge.webrtcAcceptOffer(from, sdp, directTcp.localLanIp)
+                if (candidate.isNotBlank()) NativeCryptoBridge.webrtcAddRemoteCandidate(from, candidate)
                 if (answer.isNotBlank()) {
                     val ansEnv = buildJsonObject {
                         put("type", "webrtc_answer")
@@ -1734,6 +1952,30 @@ class RustBackedEngine(
             if (gid.isNotBlank() && welcome.isNotBlank() && localSeedHex.length == 64) {
                 if (NativeCryptoBridge.mlsJoinWelcome(localSeedHex, gid, welcome) >= 0L) {
                     mlsActiveGroups.add(gid)
+                }
+            }
+            return
+        }
+
+        if (type == "mls_group_info") {
+            val gid = obj["group_id"]?.jsonPrimitive?.content.orEmpty()
+            val gi = obj["group_info"]?.jsonPrimitive?.content.orEmpty()
+            if (gid.isNotBlank() && gi.isNotBlank() && gid !in mlsActiveGroups && localSeedHex.length == 64) {
+                val joinRes = NativeCryptoBridge.mlsJoinExternal(localSeedHex, me.displayName, gid, gi)
+                val joinObj = runCatching { json.parseToJsonElement(joinRes).jsonObject }.getOrNull()
+                if (joinObj?.get("ok")?.jsonPrimitive?.content == "true") {
+                    mlsActiveGroups.add(gid)
+                    val commit = joinObj["commit_b64"]?.jsonPrimitive?.content.orEmpty()
+                    if (commit.isNotBlank()) {
+                        val cEnv = buildJsonObject {
+                            put("type", "mls_commit")
+                            put("id", "mlsext-$gid-${System.currentTimeMillis()}")
+                            put("group_id", gid)
+                            put("epoch", joinObj["epoch"]?.jsonPrimitive?.longOrNull ?: 0L)
+                            put("commit", commit)
+                        }.toString()
+                        scope.launch { nostrTransport.publishEncryptedEnvelope("grp-$gid", "mlsext-$gid", cEnv) }
+                    }
                 }
             }
             return
@@ -1994,7 +2236,10 @@ class RustBackedEngine(
             fallback.setDailyDataCapMb(megabytes)
             return
         }
-        _snapshot.update { it.copy(dailyDataCapBytes = megabytes.coerceAtLeast(1) * 1024L * 1024L) }
+        val clean = megabytes.coerceAtLeast(0)
+        val capBytes = clean.toLong() * 1024L * 1024L
+        bundlePool.updateMaxPoolBytes(capBytes)
+        _snapshot.update { it.copy(dailyDataCapBytes = capBytes) }
     }
 
     override suspend fun setGhostMode(enabled: Boolean, passiveForward: Boolean) {
@@ -2176,6 +2421,7 @@ class RustBackedEngine(
     private fun defaultTransportRows(): List<TransportStatusItem> = listOf(
         TransportStatusItem("direct_ip", "Direct local network", 1, false, statusNote = "Starting…"),
         TransportStatusItem("mdns", "Local Wi-Fi discovery", 1, false, statusNote = "Starting…"),
+        TransportStatusItem("lsd_pex", "Local discovery (LSD/PEX)", 1, false, statusNote = "Starting…"),
         TransportStatusItem("ble_mesh", "Nearby Bluetooth", 1, false, statusNote = "Checking permission…"),
         TransportStatusItem("wifi_aware", "Direct Wi-Fi link", 1, false, statusNote = "Checking…"),
         TransportStatusItem("nostr", "Public internet bridges", 2, false, statusNote = "Connecting…"),

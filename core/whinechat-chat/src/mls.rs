@@ -369,6 +369,74 @@ pub fn mls_process_message(
     }
 }
 
+/// Exports a signed `GroupInfo` (with embedded ratchet tree) as base64 so new
+/// members can join offline via RFC 9420 external commit with zero prior
+/// `KeyPackage` exchange.
+pub fn mls_export_group_info(seed_hex: &str, group_id: &str) -> Result<String, String> {
+    let guard = engine().lock();
+    let ctx = guard
+        .identities
+        .get(&seed_hex.trim().to_lowercase())
+        .ok_or_else(|| "mls identity not initialized".to_string())?;
+    let group = ctx
+        .groups
+        .get(group_id)
+        .ok_or_else(|| "mls group not found".to_string())?;
+    let msg_out = group
+        .export_group_info(ctx.provider.crypto(), &ctx.signer, true)
+        .map_err(|e| format!("mls export_group_info failed: {e:?}"))?;
+    let bytes = msg_out
+        .to_bytes()
+        .map_err(|e| format!("mls group_info encode failed: {e:?}"))?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+/// Joins an existing MLS group in one step via an RFC 9420 external commit
+/// using a base64-encoded `GroupInfo` (no prior `KeyPackage` exchange needed).
+pub fn mls_join_external(
+    seed_hex: &str,
+    display_name: &str,
+    group_id: &str,
+    group_info_b64: &str,
+) -> Result<MlsCommitResult, String> {
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(group_info_b64.trim())
+        .map_err(|e| format!("invalid group_info base64: {e}"))?;
+    let msg_in = MlsMessageIn::tls_deserialize_exact(&raw)
+        .map_err(|e| format!("invalid group_info TLS: {e:?}"))?;
+    let vgi = match msg_in.extract() {
+        MlsMessageBodyIn::GroupInfo(gi) => gi,
+        _ => return Err("message is not an MLS GroupInfo".to_string()),
+    };
+
+    let mut guard = engine().lock();
+    let ctx = guard.ensure_identity(seed_hex, display_name)?;
+    let join_cfg = MlsGroupJoinConfig::builder()
+        .use_ratchet_tree_extension(true)
+        .build();
+    let (group, commit_out, _new_gi) = MlsGroup::join_by_external_commit(
+        &ctx.provider,
+        &ctx.signer,
+        None,
+        vgi,
+        &join_cfg,
+        None,
+        None,
+        b"",
+        ctx.credential_with_key.clone(),
+    )
+    .map_err(|e| format!("mls external join failed: {e:?}"))?;
+    let epoch = group.epoch().as_u64();
+    let commit_bytes = commit_out
+        .to_bytes()
+        .map_err(|e| format!("mls external commit encode failed: {e:?}"))?;
+    ctx.groups.insert(group_id.to_string(), group);
+    Ok(MlsCommitResult {
+        commit_b64: base64::engine::general_purpose::STANDARD.encode(commit_bytes),
+        epoch,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -414,5 +482,14 @@ mod tests {
             select_winning_commit(rm.epoch, c1, c2),
             select_winning_commit(rm.epoch, c2, c1)
         );
+
+        // External commit join: Dave joins with zero prior KeyPackage exchange.
+        let dave = "d4".repeat(32);
+        let gi = mls_export_group_info(&alice, gid).unwrap();
+        let dave_join = mls_join_external(&dave, "Dave", gid, &gi).unwrap();
+        let alice_merged = mls_process_message(&alice, gid, &dave_join.commit_b64).unwrap();
+        assert_eq!(alice_merged.kind, "commit");
+        let msg3 = mls_encrypt_application(&dave, gid, "joined externally").unwrap();
+        assert_eq!(mls_process_message(&alice, gid, &msg3).unwrap().plaintext, "joined externally");
     }
 }

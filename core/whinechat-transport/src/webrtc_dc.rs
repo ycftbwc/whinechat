@@ -17,6 +17,7 @@ use tokio::sync::mpsc;
 
 enum PeerCmd {
     ApplyAnswer(String),
+    AddCandidate(String),
     SendText(String),
     Close,
 }
@@ -161,6 +162,11 @@ fn spawn_peer_pump(
                                 let _ = rtc.sdp_api().accept_answer(pending, answer);
                             }
                         }
+                        Some(PeerCmd::AddCandidate(cand_sdp)) => {
+                            if let Ok(cand) = Candidate::from_sdp_string(cand_sdp.trim()) {
+                                rtc.add_remote_candidate(cand);
+                            }
+                        }
                         Some(PeerCmd::SendText(text)) => {
                             if let Some(cid) = chan_id {
                                 let open = st.lock().peers.get(&peer_id).map(|p| p.channel_open).unwrap_or(false);
@@ -258,6 +264,18 @@ pub fn webrtc_accept_answer(peer_id: &str, answer_sdp: &str) -> Result<(), Strin
         .map(|p| p.tx.clone())
         .ok_or_else(|| "webrtc peer session not found".to_string())?;
     tx.send(PeerCmd::ApplyAnswer(answer_sdp.to_string()))
+        .map_err(|_| "webrtc session closed".to_string())
+}
+
+/// Adds a trickle-ICE remote candidate SDP attribute line to an active session.
+pub fn webrtc_add_remote_candidate(peer_id: &str, candidate_sdp: &str) -> Result<(), String> {
+    let tx = state()
+        .lock()
+        .peers
+        .get(peer_id)
+        .map(|p| p.tx.clone())
+        .ok_or_else(|| "webrtc peer session not found".to_string())?;
+    tx.send(PeerCmd::AddCandidate(candidate_sdp.to_string()))
         .map_err(|_| "webrtc session closed".to_string())
 }
 

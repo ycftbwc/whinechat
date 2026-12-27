@@ -40,6 +40,7 @@ class NostrRelayTransport(
     private val onFailureSignal: (isDns: Boolean, isTls: Boolean, isTcp: Boolean) -> Unit = { _, _, _ -> },
     private val onDiscoveredRelayUrl: (url: String) -> Unit = {},
     private val onPeerMlsKeyPackage: (peerPubHex: String, kpB64: String) -> Unit = { _, _ -> },
+    private val onNegentropyMessage: (subId: String, msgHex: String) -> Unit = { _, _ -> },
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -308,6 +309,24 @@ class NostrRelayTransport(
         return sent > 0
     }
 
+    fun sendNegentropySync(subId: String, filterTopic: String, initHex: String): Boolean {
+        if (sockets.isEmpty() || initHex.isBlank()) return false
+        val frame = buildJsonArray {
+            add("NEG-OPEN")
+            add(subId)
+            add(
+                buildJsonObject {
+                    put("kinds", buildJsonArray { add(30079) })
+                    put("#t", buildJsonArray { add(filterTopic) })
+                },
+            )
+            add(initHex)
+        }.toString()
+        var sent = 0
+        sockets.values.forEach { if (it.send(frame)) sent += 1 }
+        return sent > 0
+    }
+
     private fun handleRelayMessage(text: String) {
         val arr = runCatching { json.parseToJsonElement(text).jsonArray }.getOrNull() ?: return
         val type = arr.getOrNull(0)?.jsonPrimitive?.content ?: return
@@ -366,6 +385,12 @@ class NostrRelayTransport(
                     val msgHint = pendingEventMsgIds.remove(eventId)
                     onRelayAcceptedEvent(eventId, msgHint)
                 }
+            }
+
+            "NEG-MSG" -> {
+                val subId = arr.getOrNull(1)?.jsonPrimitive?.content ?: return
+                val msgHex = arr.getOrNull(2)?.jsonPrimitive?.content ?: return
+                onNegentropyMessage(subId, msgHex)
             }
         }
     }

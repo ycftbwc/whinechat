@@ -40,6 +40,16 @@ pub async fn start_webtransport_server(
                 let Ok(conn) = req.accept().await else {
                     return;
                 };
+                let dg_conn = conn.clone();
+                let dg_h = Arc::clone(&h);
+                tokio::spawn(async move {
+                    while let Ok(dgram) = dg_conn.receive_datagram().await {
+                        if let Ok(text) = std::str::from_utf8(dgram.payload()) {
+                            let reply = dg_h(text.trim().to_string());
+                            let _ = dg_conn.send_datagram(reply.as_bytes());
+                        }
+                    }
+                });
                 while let Ok((mut send, recv)) = conn.accept_bi().await {
                     let h_inner = Arc::clone(&h);
                     tokio::spawn(async move {
@@ -99,6 +109,27 @@ pub async fn send_webtransport_rpc(url: &str, request_json: &str) -> Result<Stri
     Ok(resp.trim().to_string())
 }
 
+/// Sends a compact unreliable QUIC/HTTP3 datagram and awaits the reply datagram.
+pub async fn send_webtransport_datagram(url: &str, payload: &str) -> Result<String, String> {
+    ensure_rustls_ring_provider();
+    let cfg = ClientConfig::builder()
+        .with_bind_default()
+        .with_no_cert_validation()
+        .build();
+    let client = Endpoint::client(cfg).map_err(|e| format!("webtransport client init: {e}"))?;
+    let conn = client
+        .connect(url)
+        .await
+        .map_err(|e| format!("webtransport connect failed: {e}"))?;
+    conn.send_datagram(payload.as_bytes())
+        .map_err(|e| format!("webtransport dgram send failed: {e}"))?;
+    let reply = tokio::time::timeout(std::time::Duration::from_secs(3), conn.receive_datagram())
+        .await
+        .map_err(|_| "webtransport dgram timeout".to_string())?
+        .map_err(|e| format!("webtransport dgram recv failed: {e}"))?;
+    Ok(String::from_utf8_lossy(reply.payload()).trim().to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,6 +147,8 @@ mod tests {
         let url = format!("https://127.0.0.1:{port}");
         let resp = send_webtransport_rpc(&url, r#"{"op":"ping"}"#).await.unwrap();
         assert!(resp.contains("\"wt-h3\""), "unexpected resp: {resp}");
+        let dgram = send_webtransport_datagram(&url, r#"{"op":"ping"}"#).await.unwrap();
+        assert!(dgram.contains("\"wt-h3\""), "unexpected dgram: {dgram}");
         handle.abort();
     }
 }

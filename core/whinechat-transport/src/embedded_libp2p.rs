@@ -19,6 +19,8 @@ const MAX_EVENT_QUEUE: usize = 256;
 
 enum SwarmCmd {
     Publish { topic: String, payload: String },
+    KadPut { key: String, value: Vec<u8> },
+    KadGet { key: String },
     Stop,
 }
 
@@ -143,6 +145,18 @@ pub fn libp2p_start(
                             let _ = swarm.behaviour_mut().gossipsub.subscribe(&t);
                             let _ = swarm.behaviour_mut().gossipsub.publish(t, payload.into_bytes());
                         }
+                        Some(SwarmCmd::KadPut { key, value }) => {
+                            let record = libp2p::kad::Record {
+                                key: libp2p::kad::RecordKey::new(&key),
+                                value,
+                                publisher: None,
+                                expires: None,
+                            };
+                            let _ = swarm.behaviour_mut().kad.put_record(record, libp2p::kad::Quorum::One);
+                        }
+                        Some(SwarmCmd::KadGet { key }) => {
+                            let _ = swarm.behaviour_mut().kad.get_record(libp2p::kad::RecordKey::new(&key));
+                        }
                         Some(SwarmCmd::Stop) | None => break,
                     }
                 }
@@ -168,6 +182,40 @@ pub fn libp2p_start(
                                     push_event(&st_task, text);
                                 }
                             }
+                            WhineChatBehaviourEvent::Identify(libp2p::identify::Event::Received { peer_id, info, .. }) => {
+                                st_task.lock().connected_peers.insert(peer_id.to_string());
+                                for addr in info.listen_addrs.into_iter().take(4) {
+                                    swarm.behaviour_mut().kad.add_address(&peer_id, addr.clone());
+                                    let ma_str = addr.to_string();
+                                    if ma_str.starts_with("/ip4/") || ma_str.starts_with("/ip6/") || ma_str.starts_with("/dns") {
+                                        push_event(
+                                            &st_task,
+                                            serde_json::json!({
+                                                "type": "learned_instance",
+                                                "kind": "libp2p",
+                                                "address": format!("{ma_str}/p2p/{peer_id}"),
+                                            })
+                                            .to_string(),
+                                        );
+                                    }
+                                }
+                            }
+                            WhineChatBehaviourEvent::Kad(libp2p::kad::Event::OutboundQueryProgressed {
+                                result: libp2p::kad::QueryResult::GetRecord(Ok(libp2p::kad::GetRecordOk::FoundRecord(pr))),
+                                ..
+                            }) => {
+                                if let Ok(text) = String::from_utf8(pr.record.value) {
+                                    push_event(
+                                        &st_task,
+                                        serde_json::json!({
+                                            "type": "kad_record",
+                                            "key": String::from_utf8_lossy(pr.record.key.as_ref()),
+                                            "value": text,
+                                        })
+                                        .to_string(),
+                                    );
+                                }
+                            }
                             WhineChatBehaviourEvent::Mdns(libp2p::mdns::Event::Discovered(list)) => {
                                 for (pid, addr) in list {
                                     swarm.behaviour_mut().kad.add_address(&pid, addr.clone());
@@ -175,9 +223,9 @@ pub fn libp2p_start(
                                     push_event(
                                         &st_task,
                                         serde_json::json!({
-                                            "type": "libp2p_peer",
-                                            "peer_id": pid.to_string(),
-                                            "addr": addr.to_string(),
+                                            "type": "learned_instance",
+                                            "kind": "libp2p",
+                                            "address": format!("{addr}/p2p/{pid}"),
                                         })
                                         .to_string(),
                                     );
@@ -218,6 +266,31 @@ pub fn libp2p_publish(topic: &str, payload: &str) -> bool {
             .send(SwarmCmd::Publish {
                 topic: topic.to_string(),
                 payload: payload.to_string(),
+            })
+            .is_ok(),
+        None => false,
+    }
+}
+
+pub fn libp2p_kad_put(key: &str, value: &str) -> bool {
+    let tx = state().lock().cmd_tx.clone();
+    match tx {
+        Some(sender) => sender
+            .send(SwarmCmd::KadPut {
+                key: key.to_string(),
+                value: value.as_bytes().to_vec(),
+            })
+            .is_ok(),
+        None => false,
+    }
+}
+
+pub fn libp2p_kad_get(key: &str) -> bool {
+    let tx = state().lock().cmd_tx.clone();
+    match tx {
+        Some(sender) => sender
+            .send(SwarmCmd::KadGet {
+                key: key.to_string(),
             })
             .is_ok(),
         None => false,

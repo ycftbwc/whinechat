@@ -9,9 +9,97 @@ permissions:
   contents: write
 
 jobs:
-  build-and-release:
+  build-android-ffi:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 35
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - abi: arm64-v8a
+            target: aarch64-linux-android
+            bindgen: true
+          - abi: armeabi-v7a
+            target: armv7-linux-androideabi
+            bindgen: false
+          - abi: x86_64
+            target: x86_64-linux-android
+            bindgen: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ffi-${{ matrix.abi }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk@4.1.2
+      - name: Build ${{ matrix.abi }} Rust library
+        run: |
+          set -euo pipefail
+          cargo ndk -t "${{ matrix.abi }}" -o app/network/src/main/jniLibs build --release -p whinechat-ffi
+      - name: Generate UniFFI Kotlin bindings (arm64-v8a only)
+        if: matrix.bindgen
+        run: |
+          set -euo pipefail
+          cargo run -p uniffi-bindgen -- generate --library "app/network/src/main/jniLibs/${{ matrix.abi }}/libwhinechat_ffi.so" --language kotlin --out-dir app/network/src/main/kotlin
+          test -s app/network/src/main/kotlin/uniffi/whinechat_ffi/whinechat_ffi.kt
+      - name: Strip unneeded symbols from libwhinechat_ffi.so
+        run: |
+          set -euo pipefail
+          STRIP="$(find "${ANDROID_NDK_HOME:-}" "${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk" -name llvm-strip -type f 2>/dev/null | sort -V | tail -n1 || true)"
+          if [ -n "$STRIP" ]; then
+            "$STRIP" --strip-unneeded "app/network/src/main/jniLibs/${{ matrix.abi }}/libwhinechat_ffi.so"
+          fi
+          ls -lh "app/network/src/main/jniLibs/${{ matrix.abi }}/libwhinechat_ffi.so"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jni-${{ matrix.abi }}
+          path: app/network/src/main/jniLibs/${{ matrix.abi }}/libwhinechat_ffi.so
+      - uses: actions/upload-artifact@v4
+        if: matrix.bindgen
+        with:
+          name: uniffi-kotlin
+          path: app/network/src/main/kotlin/uniffi/whinechat_ffi/whinechat_ffi.kt
+
+  build-linux-node:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: true
+      matrix:
+        target: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: node-${{ matrix.target }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild
+      - name: Install musl tools and Zig
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends musl-tools python3-pip
+          pip3 install --break-system-packages ziglang
+      - name: Build static musl whinechat-node (${{ matrix.target }})
+        run: |
+          cargo zigbuild --release -p whinechat-node --target "${{ matrix.target }}"
+          ls -lh "target/${{ matrix.target }}/release/whinechat-node"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: node-${{ matrix.target }}
+          path: target/${{ matrix.target }}/release/whinechat-node
+
+  package-and-release:
+    needs: [build-android-ffi, build-linux-node]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -21,25 +109,35 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.6.0'
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v4
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
-      - uses: Swatinem/rust-cache@v2
-      - name: Install cross-compile tooling
+          name: jni-arm64-v8a
+          path: app/network/src/main/jniLibs/arm64-v8a
+      - uses: actions/download-artifact@v4
+        with:
+          name: jni-armeabi-v7a
+          path: app/network/src/main/jniLibs/armeabi-v7a
+      - uses: actions/download-artifact@v4
+        with:
+          name: jni-x86_64
+          path: app/network/src/main/jniLibs/x86_64
+      - uses: actions/download-artifact@v4
+        with:
+          name: uniffi-kotlin
+          path: app/network/src/main/kotlin/uniffi/whinechat_ffi
+      - uses: actions/download-artifact@v4
+        with:
+          name: node-x86_64-unknown-linux-musl
+          path: target/x86_64-unknown-linux-musl/release
+      - uses: actions/download-artifact@v4
+        with:
+          name: node-aarch64-unknown-linux-musl
+          path: target/aarch64-unknown-linux-musl/release
+      - name: Fetch OFL fonts and mark node binaries executable
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends musl-tools python3-pip
-          pip3 install --break-system-packages ziglang
-          cargo install cargo-zigbuild --locked || cargo install cargo-zigbuild
-          cargo install cargo-ndk --version 4.1.2 --locked || cargo install cargo-ndk --version 4.1.2
-      - name: Fetch OFL fonts
-        run: bash scripts/fetch_fonts.sh
-      - name: Build Android native libraries and Linux node binaries
-        run: |
-          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o app/network/src/main/jniLibs build --release -p whinechat-ffi
-          cargo run -p uniffi-bindgen -- generate --library app/network/src/main/jniLibs/arm64-v8a/libwhinechat_ffi.so --language kotlin --out-dir app/network/src/main/kotlin
-          cargo zigbuild --release -p whinechat-node --target x86_64-unknown-linux-musl
-          cargo zigbuild --release -p whinechat-node --target aarch64-unknown-linux-musl
+          bash scripts/fetch_fonts.sh
+          chmod +x target/x86_64-unknown-linux-musl/release/whinechat-node target/aarch64-unknown-linux-musl/release/whinechat-node
+          test -s app/network/src/main/kotlin/uniffi/whinechat_ffi/whinechat_ffi.kt
       - name: Prepare signing keystore if repository secrets exist
         env:
           SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
@@ -62,6 +160,8 @@ jobs:
       - name: Build multi-ABI release APKs
         working-directory: app
         run: gradle :application:assembleRelease -PabiMode=release --parallel --build-cache --stacktrace
+      - name: Verify every split and universal APK
+        run: python3 scripts/verify_apk.py app/application/build/outputs/apk/release/*.apk
       - name: Package release assets, sign (if secret present), and compute checksums
         env:
           RELEASE_ED25519_PEM_BASE64: ${{ secrets.RELEASE_ED25519_PEM_BASE64 }}

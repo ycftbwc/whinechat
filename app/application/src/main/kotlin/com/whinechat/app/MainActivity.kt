@@ -9,6 +9,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import com.whinechat.network.NativeCoreSelfTest
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -46,6 +50,11 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         incomingLink.value = extractWhineChatLink(intent)
+        if (intent?.getBooleanExtra("run_self_test", false) == true) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                NativeCoreSelfTest.runAll(applicationContext)
+            }
+        }
         enableEdgeToEdge()
         setContent {
             ConstellationTheme {
@@ -225,7 +234,7 @@ fun WhineChatRoot(
                     devices = devices,
                     instances = instances,
                     blocklist = blocklist,
-                    dailyCapMb = (snapshot.dailyDataCapBytes / (1024L * 1024L)).toInt().coerceAtLeast(1),
+                    dailyCapMb = if (snapshot.dailyDataCapBytes <= 0L) 0 else (snapshot.dailyDataCapBytes / (1024L * 1024L)).toInt(),
                     totpSecret = totpSecret,
                     myInviteLink = myInviteLink,
                     deviceLinkQr = deviceLinkQr,

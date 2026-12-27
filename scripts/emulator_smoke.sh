@@ -9,8 +9,30 @@ fi
 
 adb logcat -c
 adb install -r "$APK"
-adb shell am start -W -n com.whinechat.app/.MainActivity
-sleep 12
+adb shell am start -W -n com.whinechat.app/.MainActivity --ez run_self_test true
+
+echo "Waiting up to 45s for on-device NativeCoreSelfTest..."
+PASSED=0
+for i in $(seq 1 45); do
+  LOGS=$(adb logcat -d -s WhineChatSelfTest WhineChatCore || true)
+  if echo "$LOGS" | grep -q "WHINECHAT_SELFTEST_FAIL"; then
+    echo "=== ON-DEVICE SELFTEST FAILED ==="
+    echo "$LOGS"
+    exit 1
+  fi
+  if echo "$LOGS" | grep -q "WHINECHAT_SELFTEST_PASS" && echo "$LOGS" | grep -q "native=true"; then
+    echo "$LOGS"
+    PASSED=1
+    break
+  fi
+  sleep 1
+done
+
+if [ "$PASSED" -ne 1 ]; then
+  echo "=== TIMED OUT WAITING FOR SELFTEST PASS / native=true ==="
+  adb logcat -d -s WhineChatSelfTest WhineChatCore || true
+  exit 1
+fi
 
 CRASHES=$(adb logcat -d -b crash || true)
 if echo "$CRASHES" | grep -qE "FATAL EXCEPTION|com\.whinechat\.app"; then
@@ -19,7 +41,7 @@ if echo "$CRASHES" | grep -qE "FATAL EXCEPTION|com\.whinechat\.app"; then
   exit 1
 fi
 
-echo "=== EMULATOR SMOKE: NO CRASHES AFTER 12s ==="
+echo "=== EMULATOR SMOKE: SELFTEST PASSED, native=true, NO CRASHES ==="
 adb shell pidof com.whinechat.app || {
   echo "ERROR: com.whinechat.app is not running!" >&2
   exit 1

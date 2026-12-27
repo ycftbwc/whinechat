@@ -1,6 +1,7 @@
 -keep class com.sun.jna.** { *; }
 -keep class * implements com.sun.jna.** { *; }
 -keep class uniffi.** { *; }
+-keep class com.whinechat.network.NativeCryptoBridge { *; }
 -keep class com.whinechat.model.** { *; }
 -keep class org.unifiedpush.** { *; }
 -keep class androidx.biometric.** { *; }

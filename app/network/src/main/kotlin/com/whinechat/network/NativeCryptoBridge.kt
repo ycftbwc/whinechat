@@ -1027,6 +1027,120 @@ object NativeCryptoBridge {
         }.getOrDefault("""{"running":false}""")
     }
 
+    // ---- v0.6.0: BEP-14 LSD, BEP-11 PEX, gossip, MLS external join, Kad, WT dgram, ICE ----
+    fun lsdStart(servicePort: Int, cookie: String): Int {
+        val cls = ffiClass ?: return -1
+        return runCatching {
+            (cls.getMethod("lsdStart", Int::class.javaPrimitiveType, String::class.java)
+                .invoke(null, servicePort, cookie) as Number).toInt()
+        }.getOrDefault(-1)
+    }
+
+    fun lsdAnnounceTopic(infohashHex: String, targetAddr: String = ""): Boolean {
+        val cls = ffiClass ?: return false
+        return runCatching {
+            cls.getMethod("lsdAnnounceTopic", String::class.java, String::class.java)
+                .invoke(null, infohashHex, targetAddr) as? Boolean ?: false
+        }.getOrDefault(false)
+    }
+
+    fun lsdPollPeersJson(): String {
+        val cls = ffiClass ?: return "[]"
+        return runCatching {
+            cls.getMethod("lsdPollPeersJson").invoke(null) as? String ?: "[]"
+        }.getOrDefault("[]")
+    }
+
+    fun lsdStop() {
+        val cls = ffiClass ?: return
+        runCatching { cls.getMethod("lsdStop").invoke(null) }
+    }
+
+    fun pexEncodeCompactHex(addedJson: String, droppedJson: String = "[]"): String {
+        val cls = ffiClass ?: return ""
+        return runCatching {
+            cls.getMethod("pexEncodeCompactHex", String::class.java, String::class.java)
+                .invoke(null, addedJson, droppedJson) as? String ?: ""
+        }.getOrDefault("")
+    }
+
+    fun pexDecodeCompactJson(encodedHex: String): String {
+        val cls = ffiClass ?: return """{"added":[],"dropped":[]}"""
+        return runCatching {
+            cls.getMethod("pexDecodeCompactJson", String::class.java)
+                .invoke(null, encodedHex) as? String ?: """{"added":[],"dropped":[]}"""
+        }.getOrDefault("""{"added":[],"dropped":[]}""")
+    }
+
+    fun poolExportGossipJson(maxPerKind: Int = 3): String {
+        val cls = ffiClass ?: return "[]"
+        return runCatching {
+            cls.getMethod("poolExportGossipJson", Int::class.javaPrimitiveType)
+                .invoke(null, maxPerKind) as? String ?: "[]"
+        }.getOrDefault("[]")
+    }
+
+    fun poolIngestGossipJson(entriesJson: String, maxTotal: Int = 400): Int {
+        val cls = ffiClass ?: return 0
+        return runCatching {
+            (cls.getMethod("poolIngestGossipJson", String::class.java, Int::class.javaPrimitiveType)
+                .invoke(null, entriesJson, maxTotal) as Number).toInt()
+        }.getOrDefault(0)
+    }
+
+    fun mlsExportGroupInfo(seedHex: String, groupId: String): String {
+        val cls = ffiClass ?: return ""
+        return runCatching {
+            cls.getMethod("mlsExportGroupInfo", String::class.java, String::class.java)
+                .invoke(null, seedHex, groupId) as? String ?: ""
+        }.getOrDefault("")
+    }
+
+    fun mlsJoinExternal(seedHex: String, displayName: String, groupId: String, groupInfoB64: String): String {
+        val cls = ffiClass ?: return """{"ok":false}"""
+        return runCatching {
+            cls.getMethod(
+                "mlsJoinExternal",
+                String::class.java,
+                String::class.java,
+                String::class.java,
+                String::class.java,
+            ).invoke(null, seedHex, displayName, groupId, groupInfoB64) as? String ?: """{"ok":false}"""
+        }.getOrDefault("""{"ok":false}""")
+    }
+
+    fun libp2pKadPut(key: String, value: String): Boolean {
+        val cls = ffiClass ?: return false
+        return runCatching {
+            cls.getMethod("libp2pKadPut", String::class.java, String::class.java)
+                .invoke(null, key, value) as? Boolean ?: false
+        }.getOrDefault(false)
+    }
+
+    fun libp2pKadGet(key: String): Boolean {
+        val cls = ffiClass ?: return false
+        return runCatching {
+            cls.getMethod("libp2pKadGet", String::class.java)
+                .invoke(null, key) as? Boolean ?: false
+        }.getOrDefault(false)
+    }
+
+    fun webtransportSendDatagramBlocking(url: String, payload: String): String {
+        val cls = ffiClass ?: return ""
+        return runCatching {
+            cls.getMethod("webtransportSendDatagramBlocking", String::class.java, String::class.java)
+                .invoke(null, url, payload) as? String ?: ""
+        }.getOrDefault("")
+    }
+
+    fun webrtcAddRemoteCandidate(peerId: String, candidateSdp: String): Boolean {
+        val cls = ffiClass ?: return false
+        return runCatching {
+            cls.getMethod("webrtcAddRemoteCandidate", String::class.java, String::class.java)
+                .invoke(null, peerId, candidateSdp) as? Boolean ?: false
+        }.getOrDefault(false)
+    }
+
     private fun hexToBytes(hex: String): ByteArray? {
         val clean = hex.trim()
         if (clean.length % 2 != 0 || clean.isEmpty()) return null
