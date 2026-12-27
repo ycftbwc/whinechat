@@ -114,7 +114,9 @@ fn read_bencode_bytes_after(data: &[u8], marker: &[u8]) -> Vec<u8> {
 }
 
 fn decode_compact_v4_list(raw: &[u8]) -> Vec<(Ipv4Addr, u16)> {
-    raw.chunks_exact(6)
+    raw.as_chunks::<6>()
+        .0
+        .iter()
         .filter_map(|c| {
             let ip = Ipv4Addr::new(c[0], c[1], c[2], c[3]);
             let port = u16::from_be_bytes([c[4], c[5]]);
@@ -128,6 +130,7 @@ fn decode_compact_v4_list(raw: &[u8]) -> Vec<(Ipv4Addr, u16)> {
 }
 
 /// Decodes a BEP-11 compact PEX bencode dict into `(added, dropped)`.
+#[allow(clippy::type_complexity)]
 pub fn pex_decode_compact(data: &[u8]) -> (Vec<(Ipv4Addr, u16)>, Vec<(Ipv4Addr, u16)>) {
     let added = decode_compact_v4_list(&read_bencode_bytes_after(data, b"5:added"));
     let dropped = decode_compact_v4_list(&read_bencode_bytes_after(data, b"7:dropped"));

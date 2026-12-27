@@ -223,7 +223,7 @@ mod tests {
 
     #[test]
     fn gossip_export_validate_dedupe_and_ingest_all_kinds() {
-        let mut a = InstancePool::new(vec![
+        let a = InstancePool::new(vec![
             PublicInstance::new("n1", "nostr", "wss://relay1.example", "op1", "DE"),
             PublicInstance::new("s1", "stun", "stun.example.org:3478", "op2", "US"),
             PublicInstance::new("d1", "mainline_dht", "router.example.org:6881", "op3", "NL"),
