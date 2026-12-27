@@ -18,9 +18,10 @@ data class CarriedBundle(
  * first fair eviction.
  */
 class MeshBundlePool(
-    @Volatile var maxPoolBytes: Long = 5L * 1024L * 1024L,
+    @Volatile var maxPoolBytes: Long = 64L * 1024L * 1024L,
+    @Volatile var dailyBytesCap: Long = 1024L * 1024L * 1024L,
 ) {
-    private val unlimitedSafetyCeilingBytes = 512L * 1024L * 1024L
+    private val unlimitedSafetyCeilingBytes = 128L * 1024L * 1024L
     private val bundles = ConcurrentHashMap<String, CarriedBundle>()
     @Volatile var totalBytesCarriedToday: Long = 0L
         private set
@@ -28,11 +29,17 @@ class MeshBundlePool(
         private set
 
     fun updateMaxPoolBytes(bytes: Long) {
-        maxPoolBytes = bytes.coerceAtLeast(0L)
+        val clean = bytes.coerceAtLeast(0L)
+        dailyBytesCap = clean
+        maxPoolBytes = if (clean <= 0L) unlimitedSafetyCeilingBytes else clean.coerceAtMost(unlimitedSafetyCeilingBytes)
+    }
+
+    fun updateDailyBytesCap(bytes: Long) {
+        dailyBytesCap = bytes.coerceAtLeast(0L)
     }
 
     private fun effectiveMaxBytes(): Long =
-        if (maxPoolBytes <= 0L) unlimitedSafetyCeilingBytes else maxPoolBytes
+        if (maxPoolBytes <= 0L) unlimitedSafetyCeilingBytes else maxPoolBytes.coerceAtMost(unlimitedSafetyCeilingBytes)
 
     @Synchronized
     fun addBundle(
@@ -49,6 +56,7 @@ class MeshBundlePool(
         val size = payloadBytes.size.toLong()
         val limit = effectiveMaxBytes()
         if (size > limit) return false
+        if (dailyBytesCap > 0L && totalBytesCarriedToday + size > dailyBytesCap) return false
 
         while (currentPoolBytes() + size > limit) {
             val victim = bundles.values.minByOrNull { it.createdEpochSec } ?: break

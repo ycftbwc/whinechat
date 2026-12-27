@@ -42,7 +42,7 @@ class PassiveSignalReader(private val context: Context) {
                 detectedValue = tzRegion,
                 explanation = "Coarse region only, never your exact location.",
                 enabled = existingEnabled["timezone_region"] ?: false,
-                suggestedTag = null,
+                suggestedTag = tzRegion.takeIf { it.isNotBlank() },
             ),
         )
         if (countryName.isNotBlank()) {

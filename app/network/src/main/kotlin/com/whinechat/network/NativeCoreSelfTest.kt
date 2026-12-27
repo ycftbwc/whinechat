@@ -53,7 +53,7 @@ object NativeCoreSelfTest {
             "01_native_active_version" to {
                 check(NativeCryptoBridge.isNativeActive) { "NativeCryptoBridge.isNativeActive == false" }
                 val ver = NativeCryptoBridge.coreVersion()
-                check(ver == "0.8.0") { "Expected coreVersion 0.8.0, got $ver" }
+                check(ver == "0.9.0") { "Expected coreVersion 0.9.0, got $ver" }
             },
             "02_identity_dh_aead" to {
                 val aliceSeed = "11".repeat(32)

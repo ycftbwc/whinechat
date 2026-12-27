@@ -139,7 +139,7 @@ impl Default for HelperCaps {
             max_pool_bytes: 8 * 1024 * 1024,
             max_bundle_count: 256,
             max_single_bundle_bytes: 16 * 1024,
-            max_daily_bg_bytes: 5 * 1024 * 1024,
+            max_daily_bg_bytes: 1024 * 1024 * 1024,
             default_ttl_sec: 72 * 3600,
         }
     }
@@ -390,5 +390,23 @@ mod tests {
             router.should_forward([i; 32], 3, 25);
         }
         assert!(router.suppressed_duplicates > router.forwarded_count);
+    }
+
+    #[test]
+    fn default_helper_caps_is_1gb_and_mesh_plus_duty_cycle_is_responsive() {
+        assert_eq!(HelperCaps::default().max_daily_bg_bytes, 1024 * 1024 * 1024);
+        let idle = DevicePowerState {
+            screen_on: false,
+            charging: false,
+            on_unmetered_wifi: false,
+            battery_pct: 80,
+            battery_saver: false,
+            low_battery_off_threshold: 10,
+            moving_recently: false,
+            neighbor_count: 1,
+            device_class_throttled: false,
+        };
+        let plan = compute_duty_cycle(MeshMode::MeshPlus, &idle);
+        assert!(plan.scan_interval_sec <= 30);
     }
 }

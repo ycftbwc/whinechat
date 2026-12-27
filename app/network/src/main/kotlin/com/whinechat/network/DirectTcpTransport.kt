@@ -206,7 +206,7 @@ class DirectTcpTransport(
                             buildJsonObject {
                                 put("ok", true)
                                 put("node", "WC-PHONE")
-                                put("version", "0.8.0")
+                                put("version", "0.9.0")
                                 put("blobs", localMailbox.values.sumOf { it.size })
                             }.toString(),
                         )
@@ -274,8 +274,8 @@ class DirectTcpTransport(
     suspend fun rpcNode(host: String, port: Int, requestJson: String): String? = withContext(Dispatchers.IO) {
         runCatching {
             Socket().use { s ->
-                s.connect(InetSocketAddress(host, port), 3_500)
-                s.soTimeout = 3_500
+                s.connect(InetSocketAddress(host, port), 2_500)
+                s.soTimeout = 2_500
                 PrintWriter(s.getOutputStream(), true).println(requestJson)
                 BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8)).readLine()
             }
@@ -439,8 +439,8 @@ class DirectTcpTransport(
 
     private fun sendLine(host: String, port: Int, line: String, waitForAck: Boolean = false): Boolean = runCatching {
         Socket().use { s ->
-            s.connect(InetSocketAddress(host, port), 3_500)
-            s.soTimeout = 3_500
+            s.connect(InetSocketAddress(host, port), 900)
+            s.soTimeout = 1_500
             val out = PrintWriter(s.getOutputStream(), true)
             out.println(line)
             if (waitForAck) {

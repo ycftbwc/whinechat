@@ -226,7 +226,7 @@ fun NetworkScreen(
                     )
                     Text("Live activity", style = MaterialTheme.typography.titleMedium)
                 }
-                snapshot.recentEvents.take(6).forEach { ev ->
+                snapshot.recentEvents.take(10).forEach { ev ->
                     val dotColor = when (ev.category) {
                         "peer" -> extended.success
                         "transport" -> MaterialTheme.colorScheme.primary

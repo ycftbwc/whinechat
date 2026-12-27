@@ -247,7 +247,7 @@ data class LiveActivityEvent(
 data class NetworkSnapshot(
     val plainStatusSentence: String = "Ready locally. Waiting for nearby peers or internet.",
     val isOnline: Boolean = false,
-    val meshMode: MeshMode = MeshMode.DEFAULT,
+    val meshMode: MeshMode = MeshMode.MESH_PLUS,
     val nodeTier: NodeTier = NodeTier.HELPER,
     val reachability: ReachabilityClass = ReachabilityClass.UNKNOWN,
     val forcedTransport: ForcedTransportMode = ForcedTransportMode.AUTO,
@@ -259,7 +259,7 @@ data class NetworkSnapshot(
     val peersHelped: Int = 0,
     val helperBytesToday: Long = 0L,
     val relayedBytesToday: Long = 0L,
-    val dailyDataCapBytes: Long = 5L * 1024L * 1024L,
+    val dailyDataCapBytes: Long = 1024L * 1024L * 1024L,
     val meshBatteryEstimatePct: Float = 0.0f,
     val escalationStage: Int = 1,
     val blockingSummary: String = "None detected",

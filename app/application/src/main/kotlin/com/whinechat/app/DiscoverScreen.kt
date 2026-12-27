@@ -117,47 +117,41 @@ fun DiscoverScreen(
     }
     val hasSimulated = activePeers.any { it.isSimulatedDebug }
 
-    val filteredPeers = remember(activePeers, search, mode) {
-        val q = search.trim().lowercase()
-        val matched = activePeers.filter { p ->
-            q.isEmpty() ||
-                p.displayName.lowercase().contains(q) ||
-                p.tags.any { it.lowercase().contains(q) } ||
-                (p.coarseLocationLabel?.lowercase()?.contains(q) == true)
-        }
-        when (mode) {
-            DiscoveryMode.SHARED_INTERESTS -> matched.sortedByDescending { it.matchExplanation.score }
-            DiscoveryMode.NEAREST_WITH_TAG -> matched.sortedBy { it.hopCount }
-            DiscoveryMode.NEARBY_SHARED -> matched.filter { it.isNearbyRadio || it.hopCount <= 2 }
-                .sortedByDescending { it.matchExplanation.score }
-            DiscoveryMode.TRENDING_TAGS -> matched.sortedByDescending { it.tags.size }
-        }
+    val (filteredPeers, filterCaption) = remember(activePeers, search, mode, myTags) {
+        filterPeersForMode(activePeers, search, mode)
     }
 
-    val trendingTags = remember(activePeers) {
-        activePeers.flatMap { it.tags }
+    val trendingTags = remember(activePeers, myTags) {
+        val fromPeers = activePeers.flatMap { it.tags }
             .groupingBy { it }
             .eachCount()
             .entries
             .sortedByDescending { it.value }
             .take(8)
+        if (fromPeers.isNotEmpty()) fromPeers else myTags.map { it.displayName to 1 }.take(8)
     }
 
     val reducedMotion = ConstellationTheme.reducedMotion
     var laidOutGraph by remember { mutableStateOf(ConstellationGraphModel(emptyList(), emptyList())) }
-
-    LaunchedEffect(myHandle, myTags, filteredPeers, reducedMotion) {
-        val raw = buildGraphModel(myHandle, myTags, filteredPeers)
-        laidOutGraph = withContext(Dispatchers.Default) {
-            ConstellationLayoutEngine.layout(raw, reducedMotion = reducedMotion)
-        }
+    val topologyKey = remember(myHandle, myTags, filteredPeers, mode) {
+        Triple(
+            myHandle,
+            myTags.map { it.canonicalKey },
+            mode to filteredPeers.map {
+                "${it.publicKeyHex}:${it.displayName}:${it.hopCount}:${it.isNearbyRadio}:${it.tags.take(4).joinToString(",")}"
+            },
+        )
     }
 
-    var liveNowSec by remember { mutableLongStateOf(System.currentTimeMillis() / 1000L) }
-    LaunchedEffect(liveEvents.isNotEmpty()) {
-        while (liveEvents.isNotEmpty()) {
-            liveNowSec = System.currentTimeMillis() / 1000L
-            delay(5_000L)
+    LaunchedEffect(topologyKey, reducedMotion) {
+        val raw = buildGraphModel(myHandle, myTags, filteredPeers, mode)
+        laidOutGraph = withContext(Dispatchers.Default) {
+            ConstellationLayoutEngine.layout(
+                model = raw,
+                reducedMotion = reducedMotion,
+                previous = laidOutGraph.takeIf { it.nodes.isNotEmpty() },
+                concentricRingsByHop = mode == DiscoveryMode.NEAREST_WITH_TAG,
+            )
         }
     }
 
@@ -249,45 +243,7 @@ fun DiscoverScreen(
         }
 
         if (liveEvents.isNotEmpty() || peers.isNotEmpty()) {
-            val latest = liveEvents.firstOrNull()
-            Surface(
-                shape = ConstellationShapes.Pill,
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(ConstellationTheme.extendedColors.success),
-                    )
-                    Text(
-                        text = if (latest != null) {
-                            "Live · ${peers.size} peers · ${latest.summary}"
-                        } else {
-                            "Live · ${peers.size} peers"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (latest != null) {
-                        Text(
-                            text = formatRelativeAge(liveNowSec - latest.timestampEpochSec),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
+            DiscoverLivePill(peerCount = peers.size, latest = liveEvents.firstOrNull())
         }
 
         if (hasSimulated) {
@@ -328,6 +284,15 @@ fun DiscoverScreen(
                     label = { Text(m.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 )
             }
+        }
+        if (filterCaption.isNotBlank()) {
+            Text(
+                text = filterCaption,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
 
         if (activePeers.isEmpty() && myTags.isEmpty()) {
@@ -599,6 +564,12 @@ private fun ConstellationGraphCanvas(
     val labelBg = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
     val labelStyle = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurface)
     val measurer: TextMeasurer = rememberTextMeasurer()
+    val measuredLabels = remember(graph.nodes, labelStyle) {
+        graph.nodes.associate { node ->
+            val shortLabel = node.label.replace(" (sample)", "").take(18)
+            node.id to measurer.measure(shortLabel, style = labelStyle)
+        }
+    }
     var panX by remember { mutableFloatStateOf(0f) }
     var panY by remember { mutableFloatStateOf(0f) }
     var zoom by remember { mutableFloatStateOf(1f) }
@@ -668,8 +639,7 @@ private fun ConstellationGraphCanvas(
                 }
                 val r = (node.radius * 0.6f).dp.toPx() * zoom.coerceIn(0.8f, 1.35f)
                 drawCircle(color = color, radius = r, center = center)
-                val shortLabel = node.label.replace(" (sample)", "").take(16)
-                val measured = measurer.measure(shortLabel, style = labelStyle)
+                val measured = measuredLabels[node.id] ?: continue
                 val lx = center.x - measured.size.width * 0.5f
                 val ly = center.y + r + 3.dp.toPx()
                 drawRect(
@@ -715,13 +685,115 @@ private fun ConstellationGraphCanvas(
     }
 }
 
+@Composable
+private fun DiscoverLivePill(peerCount: Int, latest: LiveActivityEvent?) {
+    var liveNowSec by remember { mutableLongStateOf(System.currentTimeMillis() / 1000L) }
+    LaunchedEffect(latest?.id) {
+        while (latest != null) {
+            liveNowSec = System.currentTimeMillis() / 1000L
+            delay(5_000L)
+        }
+    }
+    Surface(
+        shape = ConstellationShapes.Pill,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(ConstellationTheme.extendedColors.success),
+            )
+            Text(
+                text = if (latest != null) {
+                    "Live · $peerCount peers · ${latest.summary}"
+                } else {
+                    "Live · $peerCount peers"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (latest != null) {
+                Text(
+                    text = formatRelativeAge(liveNowSec - latest.timestampEpochSec),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+internal fun filterPeersForMode(
+    activePeers: List<PeerSummary>,
+    search: String,
+    mode: DiscoveryMode,
+): Pair<List<PeerSummary>, String> {
+    val q = search.trim().lowercase()
+    val matched = activePeers.filter { p ->
+        q.isEmpty() ||
+            p.displayName.lowercase().contains(q) ||
+            p.tags.any { it.lowercase().contains(q) } ||
+            (p.coarseLocationLabel?.lowercase()?.contains(q) == true)
+    }
+    if (activePeers.isEmpty()) return emptyList<PeerSummary>() to ""
+    return when (mode) {
+        DiscoveryMode.SHARED_INTERESTS -> {
+            val shared = matched.filter { it.matchExplanation.sharedTags.isNotEmpty() }
+                .sortedByDescending { it.matchExplanation.score }
+            if (shared.isNotEmpty()) {
+                shared to "Shared interests: ${shared.size} match(es)"
+            } else {
+                matched.sortedByDescending { it.matchExplanation.score } to
+                    "0 peers share your interests yet · showing ${matched.size} online"
+            }
+        }
+
+        DiscoveryMode.NEAREST_WITH_TAG -> {
+            val base = if (q.isNotBlank()) {
+                matched
+            } else {
+                matched.filter { it.matchExplanation.sharedTags.isNotEmpty() }.ifEmpty { matched }
+            }
+            val sorted = base.sortedWith(
+                compareBy<PeerSummary>({ if (it.isNearbyRadio) 0 else 1 }, { it.hopCount }, { -it.matchExplanation.score }),
+            )
+            val nearbyCount = sorted.count { it.isNearbyRadio }
+            sorted to "Nearest: sorted by radio hops ($nearbyCount nearby)"
+        }
+
+        DiscoveryMode.NEARBY_SHARED -> {
+            val nearby = matched.filter { it.isNearbyRadio }
+                .sortedByDescending { it.matchExplanation.score }
+            nearby to "Nearby Wi-Fi/Bluetooth only: ${nearby.size} of ${matched.size} peers nearby"
+        }
+
+        DiscoveryMode.TRENDING_TAGS -> {
+            val sorted = matched.sortedByDescending { it.tags.size }
+            val tagCount = matched.flatMap { it.tags }.distinct().size
+            sorted to if (tagCount > 0) "Trending across $tagCount peer tag(s)" else "No peer tags yet — showing your own"
+        }
+    }
+}
+
 private fun buildGraphModel(
     myHandle: String,
     myTags: List<TagItem>,
     peers: List<PeerSummary>,
+    mode: DiscoveryMode,
 ): ConstellationGraphModel {
     val nodes = mutableListOf(
-        GraphNode(id = "me", label = myHandle.substringBefore('#'), kind = GraphNodeKind.ME, radius = 26f),
+        GraphNode(id = "me", label = myHandle.substringBefore('#'), kind = GraphNodeKind.ME, radius = 26f, ringHint = 0f),
     )
     val edges = mutableListOf<GraphEdge>()
     val tagIds = mutableMapOf<String, String>()
@@ -729,18 +801,24 @@ private fun buildGraphModel(
     myTags.forEach { t ->
         val tid = "tag:${t.canonicalKey}"
         tagIds[t.canonicalKey] = tid
-        nodes += GraphNode(id = tid, label = t.displayName, kind = GraphNodeKind.TAG, radius = 16f, sharedHighlight = true)
+        nodes += GraphNode(id = tid, label = t.displayName, kind = GraphNodeKind.TAG, radius = 16f, sharedHighlight = true, ringHint = 90f)
         edges += GraphEdge(fromId = "me", toId = tid, weight = 1.2f, sharedHighlight = true)
     }
 
     peers.forEach { peer ->
-        nodes += GraphNode(id = peer.publicKeyHex, label = peer.displayName, kind = GraphNodeKind.PEER, radius = 20f)
+        val peerLabel = if (mode == DiscoveryMode.NEAREST_WITH_TAG) {
+            if (peer.isNearbyRadio) "${peer.displayName} · ${peer.hopCount} hop" else "${peer.displayName} · Relay"
+        } else {
+            peer.displayName
+        }
+        val ringHint = if (peer.isNearbyRadio) 140f else 280f
+        nodes += GraphNode(id = peer.publicKeyHex, label = peerLabel, kind = GraphNodeKind.PEER, radius = 20f, ringHint = ringHint)
         val sharedSet = peer.matchExplanation.sharedTags.map { it.lowercase() }.toSet()
         peer.tags.take(4).forEach { rawTag ->
             val key = rawTag.lowercase()
             val tid = tagIds.getOrPut(key) {
                 val created = "tag:$key"
-                nodes += GraphNode(id = created, label = rawTag, kind = GraphNodeKind.TAG, radius = 14f, sharedHighlight = key in sharedSet)
+                nodes += GraphNode(id = created, label = rawTag, kind = GraphNodeKind.TAG, radius = 14f, sharedHighlight = key in sharedSet, ringHint = 110f)
                 created
             }
             edges += GraphEdge(fromId = peer.publicKeyHex, toId = tid, weight = 1.0f, sharedHighlight = key in sharedSet)

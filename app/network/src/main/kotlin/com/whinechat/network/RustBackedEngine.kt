@@ -30,6 +30,8 @@ import com.whinechat.model.TransportStatusItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,6 +60,17 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+
+private data class SendFanoutResult(
+    val lanSent: Boolean,
+    val rtcSent: Boolean,
+    val lpSent: Boolean,
+    val rnsSent: Boolean,
+    val loraSent: Boolean,
+    val relaySent: Boolean,
+    val ntfySent: Boolean,
+    val nodeSent: Boolean,
+)
 
 private data class QueuedOutboxItem(
     val msgId: String,
@@ -91,9 +104,10 @@ class RustBackedEngine(
         NetworkSnapshot(
             plainStatusSentence = "Starting local radios and network checks…",
             isOnline = false,
-            meshMode = MeshMode.DEFAULT,
+            meshMode = MeshMode.MESH_PLUS,
             nodeTier = NodeTier.HELPER,
             reachability = ReachabilityClass.UNKNOWN,
+            dailyDataCapBytes = 1024L * 1024L * 1024L,
             transports = defaultTransportRows(),
         ),
     )
@@ -125,9 +139,12 @@ class RustBackedEngine(
     private val lastHelloSentMs = ConcurrentHashMap<String, Long>()
     private val outboxQueue = ConcurrentHashMap<String, QueuedOutboxItem>()
     private val shardBuffer = ConcurrentHashMap<String, ConcurrentHashMap<Int, String>>()
+    private val shardOrder = ArrayDeque<String>()
     private val chunkReassembler = EnvelopeChunker.Reassembler()
     private val seenMessageIds = ConcurrentHashMap.newKeySet<String>()
-    private val bundlePool = MeshBundlePool(maxPoolBytes = 5L * 1024L * 1024L)
+    private val seenOrder = ArrayDeque<String>()
+    private val blockedPeerKeys = ConcurrentHashMap.newKeySet<String>()
+    private val bundlePool = MeshBundlePool(maxPoolBytes = 64L * 1024L * 1024L, dailyBytesCap = 1024L * 1024L * 1024L)
     private val liveEvents = ArrayDeque<LiveActivityEvent>(24)
     private val bleBeaconCount = AtomicInteger(0)
     @Volatile private var localMlsKeyPackageB64: String = ""
@@ -218,6 +235,13 @@ class RustBackedEngine(
                         )
                     }
                     directTcp.reconcileNegentropy(host, port)
+                    // Immediately flush any queued outbox items waiting for this peer over LAN.
+                    outboxQueue.values
+                        .filter { !it.isGroup && it.targetKeyOrGroupId == peer.publicKeyHex && it.envelopeJson.isNotBlank() }
+                        .take(8)
+                        .forEach { item ->
+                            directTcp.sendEnvelope(host, port, item.envelopeJson)
+                        }
                     val knownLan = peerLanEndpoints.values.filter { it.first != host || it.second != port }.take(16)
                     if (knownLan.isNotEmpty()) directTcp.sendPexPeers(host, port, knownLan)
                     shareInstanceGossipToLanPeer(host, port)
@@ -427,7 +451,7 @@ class RustBackedEngine(
                     shortFingerprint = ed.take(4).uppercase(),
                     tags = emptyList(),
                     coarseLocationLabel = if (lanHost != null) "Local Wi-Fi ($lanHost)" else "Saved contact",
-                    hopCount = 1,
+                    hopCount = if (lanHost != null) 1 else 3,
                     isNearbyRadio = lanHost != null,
                     isContact = true,
                     lastSeenEpochSec = System.currentTimeMillis() / 1000L,
@@ -491,6 +515,9 @@ class RustBackedEngine(
         val listenPort = directTcp.listeningPort.takeIf { it > 0 } ?: 4001
         runCatching { mdnsBridge?.start(listenPort) }
         runCatching { startBleIfAllowed() }
+        if (_snapshot.value.meshMode == MeshMode.MESH_PLUS) {
+            runCatching { MeshPlusForegroundService.start(ctx, "Mesh Plus active") }
+        }
         runCatching { motionWatcher?.arm() }
         runCatching { recomputeDutyCycleAndBattery() }
         runCatching { startWifiAwareAndDirect(ctx) }
@@ -506,12 +533,15 @@ class RustBackedEngine(
                 updateTransport("ble_mesh", true, 0, "Scanning · $count beacons")
                 val dev = event.device
                 if (dev != null && !ghostModeActive) {
-                    val outgoing = bundlePool.drainForRelay(1).firstOrNull()?.payloadBytes ?: ByteArray(0)
+                    val outgoing = bundlePool.drainForRelay(8)
+                    val payloads = outgoing.map { it.payloadBytes }
                     runCatching {
-                        gattChannel?.exchangeBurst(dev, outgoing) { helloBytes ->
+                        gattChannel?.exchangeBurst(dev, payloads) { helloBytes, sentCount ->
                             if (helloBytes != null && helloBytes.isNotEmpty()) {
                                 handleIncomingGattBundle(helloBytes, dev.address.orEmpty())
                             }
+                            outgoing.take(sentCount).forEach { bundlePool.decrementHop(it.id) }
+                            if (sentCount > 0) updateCounters()
                         }
                     }
                 }
@@ -648,33 +678,11 @@ class RustBackedEngine(
                 ensureEmbeddedPrivacyRouters(ctx)
             }
         }
-        // Lightweight background event pump + 30s live discovery pulse.
+        // 1) Fast local radio & overlay pump (500ms, never blocked by HTTP calls).
         scope.launch {
-            var pulseTick = 0
             while (started) {
-                delay(2_500L)
-                pulseTick += 1
+                delay(500L)
                 runCatching {
-                    if (pulseTick % 2 == 0 && forcedTransport != ForcedTransportMode.LOCAL_ONLY && StunReachabilityProber.hasActiveInternet(ctx)) {
-                        pollNtfyInboxFast()
-                    }
-                    if (pulseTick % 12 == 0) {
-                        if (!ghostModeActive) {
-                            val day = System.currentTimeMillis() / 1000L / 86_400L
-                            val tag = localPublicTags.firstOrNull() ?: "whinechat"
-                            val ih = NativeCryptoBridge.deriveRendezvousTopicHex(tag, null, day)
-                            NativeCryptoBridge.lsdAnnounceTopic(ih, "")
-                            localProfile?.let { me ->
-                                val port = directTcp.listeningPort.takeIf { it > 0 } ?: 4001
-                                NativeCryptoBridge.reticulumAnnounce(me.publicKeyHex.take(32), "$port:${me.displayName}")
-                            }
-                            NativeCryptoBridge.libp2pRendezvousDiscover("whinechat")
-                        }
-                        if (forcedTransport != ForcedTransportMode.LOCAL_ONLY && StunReachabilityProber.hasActiveInternet(ctx)) {
-                            pollInternetMailboxes()
-                            syncNodeMailboxes()
-                        }
-                    }
                     val lpEvents = NativeCryptoBridge.libp2pPollEvents()
                     if (lpEvents != "[]") {
                         json.parseToJsonElement(lpEvents).jsonArray.forEach { el ->
@@ -731,7 +739,7 @@ class RustBackedEngine(
                                                     shortFingerprint = peerId.takeLast(4).uppercase(),
                                                     tags = emptyList(),
                                                     coarseLocationLabel = "Peer mesh overlay ($via)",
-                                                    hopCount = 2,
+                                                    hopCount = 3,
                                                     isNearbyRadio = false,
                                                     lastSeenEpochSec = System.currentTimeMillis() / 1000L,
                                                 ),
@@ -804,32 +812,6 @@ class RustBackedEngine(
                             }
                         }
                     }
-                    val torSt = json.parseToJsonElement(NativeCryptoBridge.torStatusJson()).jsonObject
-                    val torStatus = torSt["status"]?.jsonPrimitive?.content.orEmpty()
-                    if (torStatus == "bootstrapping" || torStatus == "ready") {
-                        val pct = torSt["progress_pct"]?.jsonPrimitive?.intOrNull ?: 0
-                        updateTransport("tor", torStatus == "ready", 0, if (torStatus == "ready") "Built-in Tor ready" else "Bootstrapping $pct%")
-                    }
-                    val i2pSt = json.parseToJsonElement(NativeCryptoBridge.i2pStatusJson()).jsonObject
-                    val i2pStatus = i2pSt["status"]?.jsonPrimitive?.content.orEmpty()
-                    if (i2pStatus == "starting" || i2pStatus == "running") {
-                        updateTransport("i2p", i2pStatus == "running", 0, if (i2pStatus == "running") "Built-in I2P ready" else "Starting router…")
-                    }
-                    val rtcSt = json.parseToJsonElement(NativeCryptoBridge.webrtcStatusJson()).jsonObject
-                    val openRtc = rtcSt["open_channels"]?.jsonPrimitive?.intOrNull ?: 0
-                    if (openRtc > 0) updateTransport("webrtc", true, 0, "$openRtc direct channel(s)")
-                    val lpSt = json.parseToJsonElement(NativeCryptoBridge.libp2pStatusJson()).jsonObject
-                    if (lpSt["running"]?.jsonPrimitive?.content == "true") {
-                        val lpPeers = lpSt["connected_peers"]?.jsonPrimitive?.intOrNull ?: 0
-                        val lpNat = lpSt["autonat_status"]?.jsonPrimitive?.content.orEmpty()
-                        updateTransport("libp2p", true, 0, "Overlay · $lpPeers peers ($lpNat)")
-                    }
-                    val rnsSt = json.parseToJsonElement(NativeCryptoBridge.reticulumStatusJson()).jsonObject
-                    if (rnsSt["running"]?.jsonPrimitive?.content == "true") {
-                        val rx = rnsSt["packets_rx"]?.jsonPrimitive?.intOrNull ?: 0
-                        val tx = rnsSt["packets_tx"]?.jsonPrimitive?.intOrNull ?: 0
-                        updateTransport("reticulum", true, 0, "Active · rx $rx / tx $tx")
-                    }
                     if (LoraMeshtasticAdapter.detectUsbRadio(ctx).hasPermission) {
                         val rxBytes = LoraMeshtasticAdapter.readViaUsbSerial(ctx, timeoutMs = 150)
                         if (rxBytes != null && rxBytes.isNotEmpty()) {
@@ -858,6 +840,103 @@ class RustBackedEngine(
                     }
                 }
             }
+        }
+        // 2) Real-time persistent HTTPS JSON stream for ntfy (<300ms delivery).
+        scope.launch {
+            ntfyTransport.streamTopics(
+                instancesProvider = { activeInstances },
+                topicsProvider = {
+                    if (forcedTransport == ForcedTransportMode.LOCAL_ONLY || !StunReachabilityProber.hasActiveInternet(ctx)) {
+                        emptyList()
+                    } else {
+                        currentStreamInboxTopics()
+                    }
+                },
+                isStopped = { !started },
+                onEnvelope = { env -> handleIncomingEnvelope(env, "Encrypted dropbox") },
+                onConnected = { base -> updateTransport("ntfy", true, 0, "Streaming ($base)") },
+            )
+        }
+        // 3) Real-time persistent MQTT TLS 8883 subscriber loop (<300ms delivery).
+        scope.launch {
+            MqttCarrierTransport.runPersistentSubscriber(
+                instancesProvider = { activeInstances },
+                topicsProvider = {
+                    if (forcedTransport == ForcedTransportMode.LOCAL_ONLY || !StunReachabilityProber.hasActiveInternet(ctx)) {
+                        emptyList()
+                    } else {
+                        currentStreamInboxTopics()
+                    }
+                },
+                isStopped = { !started },
+                onEnvelope = { env -> handleIncomingEnvelope(env, "Message broker") },
+                onStatus = { ok, note -> updateTransport("mqtt", ok, 0, note) },
+            )
+        }
+        // 4) Periodic status monitor (5s), Nostr watchdog (15s), and discovery/sync pulse (30s).
+        scope.launch {
+            var tick = 0
+            while (started) {
+                delay(5_000L)
+                tick += 1
+                runCatching {
+                    val torSt = json.parseToJsonElement(NativeCryptoBridge.torStatusJson()).jsonObject
+                    val torStatus = torSt["status"]?.jsonPrimitive?.content.orEmpty()
+                    if (torStatus == "bootstrapping" || torStatus == "ready") {
+                        val pct = torSt["progress_pct"]?.jsonPrimitive?.intOrNull ?: 0
+                        updateTransport("tor", torStatus == "ready", 0, if (torStatus == "ready") "Built-in Tor ready" else "Bootstrapping $pct%")
+                    }
+                    val i2pSt = json.parseToJsonElement(NativeCryptoBridge.i2pStatusJson()).jsonObject
+                    val i2pStatus = i2pSt["status"]?.jsonPrimitive?.content.orEmpty()
+                    if (i2pStatus == "starting" || i2pStatus == "running") {
+                        updateTransport("i2p", i2pStatus == "running", 0, if (i2pStatus == "running") "Built-in I2P ready" else "Starting router…")
+                    }
+                    val rtcSt = json.parseToJsonElement(NativeCryptoBridge.webrtcStatusJson()).jsonObject
+                    val openRtc = rtcSt["open_channels"]?.jsonPrimitive?.intOrNull ?: 0
+                    if (openRtc > 0) updateTransport("webrtc", true, 0, "$openRtc direct channel(s)")
+                    val lpSt = json.parseToJsonElement(NativeCryptoBridge.libp2pStatusJson()).jsonObject
+                    if (lpSt["running"]?.jsonPrimitive?.content == "true") {
+                        val lpPeers = lpSt["connected_peers"]?.jsonPrimitive?.intOrNull ?: 0
+                        val lpNat = lpSt["autonat_status"]?.jsonPrimitive?.content.orEmpty()
+                        updateTransport("libp2p", true, 0, "Overlay · $lpPeers peers ($lpNat)")
+                    }
+                    val rnsSt = json.parseToJsonElement(NativeCryptoBridge.reticulumStatusJson()).jsonObject
+                    if (rnsSt["running"]?.jsonPrimitive?.content == "true") {
+                        val rx = rnsSt["packets_rx"]?.jsonPrimitive?.intOrNull ?: 0
+                        val tx = rnsSt["packets_tx"]?.jsonPrimitive?.intOrNull ?: 0
+                        updateTransport("reticulum", true, 0, "Active · rx $rx / tx $tx")
+                    }
+                    if (tick % 3 == 0 && forcedTransport != ForcedTransportMode.LOCAL_ONLY && StunReachabilityProber.hasActiveInternet(ctx)) {
+                        nostrTransport.ensureConnected()
+                    }
+                    if (tick % 6 == 0) {
+                        if (!ghostModeActive) {
+                            val day = System.currentTimeMillis() / 1000L / 86_400L
+                            val tag = localPublicTags.firstOrNull() ?: "whinechat"
+                            val ih = NativeCryptoBridge.deriveRendezvousTopicHex(tag, null, day)
+                            NativeCryptoBridge.lsdAnnounceTopic(ih, "")
+                            localProfile?.let { me ->
+                                val port = directTcp.listeningPort.takeIf { it > 0 } ?: 4001
+                                NativeCryptoBridge.reticulumAnnounce(me.publicKeyHex.take(32), "$port:${me.displayName}")
+                            }
+                            NativeCryptoBridge.libp2pRendezvousDiscover("whinechat")
+                        }
+                        if (forcedTransport != ForcedTransportMode.LOCAL_ONLY && StunReachabilityProber.hasActiveInternet(ctx)) {
+                            pollInternetMailboxes()
+                            syncNodeMailboxes()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun currentStreamInboxTopics(): List<String> {
+        val me = localProfile ?: return emptyList()
+        return buildList {
+            add("dm-${me.publicKeyHex.take(16)}")
+            add(selfSyncTopic(me.publicKeyHex))
+            groupKeys.keys.forEach { add("grp-$it") }
         }
     }
 
@@ -1031,6 +1110,7 @@ class RustBackedEngine(
         }
         nostrTransport.configureIdentity(seedHex, profile.publicKeyHex)
         nostrTransport.addInboxTopic(selfSyncTopic(profile.publicKeyHex))
+        ntfyTransport.restartStream()
 
         val day = System.currentTimeMillis() / 1000L / 86_400L
         val rndTopics = publicTags.take(6).map { tag ->
@@ -1198,6 +1278,7 @@ class RustBackedEngine(
         if (context == null) return
         groupKeys[groupId] = groupKeyHex
         nostrTransport.addInboxTopic("grp-$groupId")
+        ntfyTransport.restartStream()
     }
 
     override suspend fun registerPeerContact(
@@ -1237,7 +1318,7 @@ class RustBackedEngine(
                 shortFingerprint = peerKeyHex.take(4).uppercase(),
                 tags = emptyList(),
                 coarseLocationLabel = if (!lanHost.isNullOrBlank()) "Local Wi-Fi ($lanHost)" else "Invite card",
-                hopCount = 1,
+                hopCount = if (!lanHost.isNullOrBlank()) 1 else 3,
                 isNearbyRadio = !lanHost.isNullOrBlank(),
                 isContact = true,
                 lastSeenEpochSec = System.currentTimeMillis() / 1000L,
@@ -1689,170 +1770,196 @@ class RustBackedEngine(
         var deliveryState = DeliveryState.QUEUED
         var label = "Outbox"
         var copies = 0
+        val sendStartNs = System.nanoTime()
 
         if (isGroup) NativeCryptoBridge.libp2pKadGet("wc/mls/$targetKeyOrGroupId")
         val lan = if (!isGroup) peerLanEndpoints[targetKeyOrGroupId] else null
-        val lanSent = if (lan != null) directTcp.sendEnvelope(lan.first, lan.second, envelope) else false
-        if (lanSent) copies += 1
-        val rtcSent = if (!isGroup) NativeCryptoBridge.webrtcSendText(targetKeyOrGroupId, envelope) else false
-        if (rtcSent) copies += 1
-        val lpSent = NativeCryptoBridge.libp2pPublish("whinechat/v1/mesh", envelope)
-        if (lpSent) copies += 1
-        val rnsChunks = EnvelopeChunker.chunk(envelope, msgId, 420)
-        val rnsSent = rnsChunks.isNotEmpty() && rnsChunks.all { chunkBytes ->
-            val chunkHex = chunkBytes.joinToString("") { "%02x".format(it) }
-            NativeCryptoBridge.reticulumSendHex(dmTopic, chunkHex, "")
-        }
-        if (rnsSent) copies += 1
-        val loraSent = if (LoraMeshtasticAdapter.detectUsbRadio(context).hasPermission) {
-            val loraChunks = EnvelopeChunker.chunk(envelope, msgId, 210)
-            loraChunks.isNotEmpty() && loraChunks.all { chunkBytes ->
-                LoraMeshtasticAdapter.sendViaUsbSerial(context, chunkBytes)
+
+        val (lanSent, rtcSent, lpSent, rnsSent, loraSent, relaySent, ntfySent, nodeSent) = coroutineScope {
+            val lanDef = async { if (lan != null) directTcp.sendEnvelope(lan.first, lan.second, envelope) else false }
+            val rtcDef = async { if (!isGroup) NativeCryptoBridge.webrtcSendText(targetKeyOrGroupId, envelope) else false }
+            val lpDef = async { NativeCryptoBridge.libp2pPublish("whinechat/v1/mesh", envelope) }
+            val rnsDef = async {
+                val rnsChunks = EnvelopeChunker.chunk(envelope, msgId, 420)
+                rnsChunks.isNotEmpty() && rnsChunks.all { chunkBytes ->
+                    val chunkHex = chunkBytes.joinToString("") { "%02x".format(it) }
+                    NativeCryptoBridge.reticulumSendHex(dmTopic, chunkHex, "")
+                }
             }
-        } else {
-            false
+            val loraDef = async {
+                if (LoraMeshtasticAdapter.detectUsbRadio(context).hasPermission) {
+                    val loraChunks = EnvelopeChunker.chunk(envelope, msgId, 210)
+                    loraChunks.isNotEmpty() && loraChunks.all { chunkBytes ->
+                        LoraMeshtasticAdapter.sendViaUsbSerial(context, chunkBytes)
+                    }
+                } else {
+                    false
+                }
+            }
+            val relayDef = async {
+                if (forcedTransport != ForcedTransportMode.LOCAL_ONLY && forcedTransport != ForcedTransportMode.NTFY_DOH) {
+                    nostrTransport.publishEncryptedEnvelope(dmTopic, msgId, envelope, extraTopics = listOfNotNull(mbxTopic))
+                } else {
+                    false
+                }
+            }
+            val ntfyDef = async {
+                val shouldPublishNtfy = envelope.length <= 4096 ||
+                    forcedTransport == ForcedTransportMode.NTFY_DOH ||
+                    forcedTransport == ForcedTransportMode.TOR_SOCKS5
+                if (forcedTransport != ForcedTransportMode.LOCAL_ONLY && shouldPublishNtfy) {
+                    val (ok, base) = ntfyTransport.publishBlob(activeInstances, dmTopic, envelope)
+                    updateTransport("ntfy", ok, 0, if (ok) "Active ($base)" else base)
+                    ok
+                } else {
+                    false
+                }
+            }
+            val nodeDef = async {
+                if (forcedTransport != ForcedTransportMode.LOCAL_ONLY && pairedNodeEndpoints.isNotEmpty()) {
+                    var okAny = false
+                    pairedNodeEndpoints.values.forEach { (host, port) ->
+                        val putReq = buildJsonObject {
+                            put("op", "mailbox_put")
+                            put("topic", dmTopic)
+                            put("payload", envelope)
+                            put("ttl_sec", 604_800)
+                        }.toString()
+                        val wtResp = NativeCryptoBridge.webtransportRpcBlocking("https://$host:${port + 2}", putReq)
+                        if (wtResp.contains("\"ok\":true")) {
+                            okAny = true
+                            updateTransport("webtransport", true, 0, "Synced HTTP/3 node")
+                        } else if (directTcp.putMailboxOnNode(host, port, dmTopic, envelope)) {
+                            okAny = true
+                        }
+                    }
+                    okAny
+                } else {
+                    false
+                }
+            }
+            SendFanoutResult(
+                lanDef.await(),
+                rtcDef.await(),
+                lpDef.await(),
+                rnsDef.await(),
+                loraDef.await(),
+                relayDef.await(),
+                ntfyDef.await(),
+                nodeDef.await(),
+            )
         }
+
+        if (lanSent) copies += 1
+        if (rtcSent) copies += 1
+        if (lpSent) copies += 1
+        if (rnsSent) copies += 1
         if (loraSent) {
             copies += 1
             updateTransport("lora", true, 0, "Sent via USB LoRa")
         }
+        if (relaySent) copies += 1
+        if (ntfySent) copies += 1
+        if (nodeSent) copies += 1
 
-        val bleChunks = EnvelopeChunker.chunk(envelope, msgId, 480)
-        if (bleChunks.isNotEmpty()) {
-            bleChunks.forEachIndexed { idx, chunkBytes ->
-                bundlePool.addBundle("$msgId-b$idx", dmTopic, chunkBytes, hopLimit = 3)
-            }
-        } else {
-            bundlePool.addBundle(msgId, dmTopic, envelope.toByteArray(Charsets.UTF_8), hopLimit = 3)
-        }
-
-        var relaySent = false
-        var ntfySent = false
-        var mqttSent = false
-        var nodeSent = false
-
-        if (forcedTransport != ForcedTransportMode.LOCAL_ONLY) {
-            val rawB64 = Base64.getEncoder().encodeToString(envelope.toByteArray(Charsets.UTF_8))
-            val rsBundle = if (envelope.length > 512 && NativeCryptoBridge.isNativeActive) {
-                NativeCryptoBridge.erasureEncodeBase64(rawB64, 3, 2)
-            } else {
-                null
-            }
-
-            if (forcedTransport != ForcedTransportMode.NTFY_DOH) {
-                relaySent = nostrTransport.publishEncryptedEnvelope(dmTopic, msgId, envelope, extraTopics = listOfNotNull(mbxTopic))
-                if (relaySent) copies += 1
-            }
-            val shouldPublishNtfy = envelope.length <= 4096 ||
-                forcedTransport == ForcedTransportMode.NTFY_DOH ||
-                forcedTransport == ForcedTransportMode.TOR_SOCKS5 ||
-                !relaySent ||
-                rsBundle != null
-            if (shouldPublishNtfy) {
-                val (ok, base) = ntfyTransport.publishBlob(activeInstances, dmTopic, envelope)
-                ntfySent = ok
-                updateTransport("ntfy", ok, 0, if (ok) "Active ($base)" else base)
-                if (ok) copies += 1
-            }
-            if (!relaySent && !ntfySent && forcedTransport == ForcedTransportMode.AUTO) {
-                val (ok, broker) = MqttCarrierTransport.publishOnce(activeInstances, dmTopic, envelope, msgId)
-                mqttSent = ok
-                updateTransport("mqtt", ok, 0, if (ok) "Active ($broker)" else broker)
-                if (ok) copies += 1
-            }
-            pairedNodeEndpoints.values.forEach { (host, port) ->
-                val putReq = buildJsonObject {
-                    put("op", "mailbox_put")
-                    put("topic", dmTopic)
-                    put("payload", envelope)
-                    put("ttl_sec", 604_800)
-                }.toString()
-                val wtResp = NativeCryptoBridge.webtransportRpcBlocking("https://$host:${port + 2}", putReq)
-                if (wtResp.contains("\"ok\":true")) {
-                    nodeSent = true
-                    copies += 1
-                    updateTransport("webtransport", true, 0, "Synced HTTP/3 node")
-                } else if (directTcp.putMailboxOnNode(host, port, dmTopic, envelope)) {
-                    nodeSent = true
-                    copies += 1
-                }
-            }
-            if (!relaySent && !ntfySent && !mqttSent && !nodeSent && _snapshot.value.escalationStage >= 5) {
-                val dnsDomain = activeInstances.firstOrNull { it.enabled && it.kind == "dns_txt" }?.address?.trim().orEmpty()
-                if (dnsDomain.isNotBlank()) {
-                    val pointer = "$msgId:${dmTopic.take(12)}".toByteArray(Charsets.UTF_8)
-                    val dnsOk = DnsTxtTunnelTransport.sendSmallPointer(pointer, dnsDomain)
-                    updateTransport("dns_txt", dnsOk, 0, if (dnsOk) "Emergency pointer sent" else "Resolver unreachable")
+        // Offload heavy replication (BLE bundle chunking, MQTT fallback, DNS TXT, RS(3,2) shards) so UI returns fast.
+        scope.launch {
+            runCatching {
+                val bleChunks = EnvelopeChunker.chunk(envelope, msgId, 480)
+                if (bleChunks.isNotEmpty()) {
+                    bleChunks.forEachIndexed { idx, chunkBytes ->
+                        bundlePool.addBundle("$msgId-b$idx", dmTopic, chunkBytes, hopLimit = 3)
+                    }
                 } else {
-                    updateTransport("dns_txt", false, 0, "Needs configured DNS domain")
+                    bundlePool.addBundle(msgId, dmTopic, envelope.toByteArray(Charsets.UTF_8), hopLimit = 3)
                 }
-            }
-            if (rsBundle != null && rsBundle.shardsJson != "[]") {
-                runCatching {
-                    val shards = json.parseToJsonElement(rsBundle.shardsJson).jsonArray
-                    shards.forEachIndexed { idx, shEl ->
-                        val shardEnv = buildJsonObject {
-                            put("type", "rs_shard")
-                            put("id", "$msgId-s$idx")
-                            put("msg_id", msgId)
-                            put("slen", rsBundle.shardLen)
-                            put("olen", rsBundle.originalLen)
-                            put("shard", shEl.toString())
-                        }.toString()
-                        if (idx % 2 == 0) {
-                            ntfyTransport.publishBlob(activeInstances, dmTopic, shardEnv)
+                if (forcedTransport != ForcedTransportMode.LOCAL_ONLY) {
+                    var mqttOk = false
+                    if (!relaySent && !ntfySent && forcedTransport == ForcedTransportMode.AUTO) {
+                        val (ok, broker) = MqttCarrierTransport.publishOnce(activeInstances, dmTopic, envelope, msgId)
+                        mqttOk = ok
+                        updateTransport("mqtt", ok, 0, if (ok) "Active ($broker)" else broker)
+                        if (ok) {
+                            _delivery.tryEmit(DeliveryUpdate(msgId, DeliveryState.HANDED_TO_NETWORK, copies + 1, "Message broker"))
+                        }
+                    }
+                    if (!relaySent && !ntfySent && !mqttOk && !nodeSent && _snapshot.value.escalationStage >= 5) {
+                        val dnsDomain = activeInstances.firstOrNull { it.enabled && it.kind == "dns_txt" }?.address?.trim().orEmpty()
+                        if (dnsDomain.isNotBlank()) {
+                            val pointer = "$msgId:${dmTopic.take(12)}".toByteArray(Charsets.UTF_8)
+                            val dnsOk = DnsTxtTunnelTransport.sendSmallPointer(pointer, dnsDomain)
+                            updateTransport("dns_txt", dnsOk, 0, if (dnsOk) "Emergency pointer sent" else "Resolver unreachable")
                         } else {
-                            MqttCarrierTransport.publishOnce(activeInstances, dmTopic, shardEnv)
+                            updateTransport("dns_txt", false, 0, "Needs configured DNS domain")
+                        }
+                    }
+                    if (envelope.length > 512 && NativeCryptoBridge.isNativeActive) {
+                        val rawB64 = Base64.getEncoder().encodeToString(envelope.toByteArray(Charsets.UTF_8))
+                        val rsBundle = NativeCryptoBridge.erasureEncodeBase64(rawB64, 3, 2)
+                        if (rsBundle != null && rsBundle.shardsJson != "[]") {
+                            val shards = json.parseToJsonElement(rsBundle.shardsJson).jsonArray
+                            shards.forEachIndexed { idx, shEl ->
+                                val shardEnv = buildJsonObject {
+                                    put("type", "rs_shard")
+                                    put("id", "$msgId-s$idx")
+                                    put("msg_id", msgId)
+                                    put("slen", rsBundle.shardLen)
+                                    put("olen", rsBundle.originalLen)
+                                    put("shard", shEl.toString())
+                                }.toString()
+                                if (idx % 2 == 0) {
+                                    ntfyTransport.publishBlob(activeInstances, dmTopic, shardEnv)
+                                } else {
+                                    MqttCarrierTransport.publishOnce(activeInstances, dmTopic, shardEnv, "$msgId-s$idx")
+                                }
+                            }
                         }
                     }
                 }
+                updateCounters()
             }
         }
 
+        val elapsedMs = ((System.nanoTime() - sendStartNs) / 1_000_000L).toInt().coerceAtLeast(1)
         when {
             lanSent -> {
                 deliveryState = DeliveryState.HANDED_TO_NETWORK
-                label = "Direct local"
+                label = "Direct local · ${elapsedMs}ms"
             }
 
             rtcSent -> {
                 deliveryState = DeliveryState.HANDED_TO_NETWORK
-                label = "Direct stream"
+                label = "Direct stream · ${elapsedMs}ms"
             }
 
             lpSent -> {
                 deliveryState = DeliveryState.HANDED_TO_NETWORK
-                label = "Peer overlay"
+                label = "Peer overlay · ${elapsedMs}ms"
             }
 
             loraSent -> {
                 deliveryState = DeliveryState.HANDED_TO_NETWORK
-                label = "LoRa radio"
+                label = "LoRa radio · ${elapsedMs}ms"
             }
 
             relaySent && ntfySent -> {
                 deliveryState = DeliveryState.STORED_IN_MAILBOX
-                label = "Bridge + Dropbox"
+                label = "Bridge + Dropbox · ${elapsedMs}ms"
             }
 
             relaySent -> {
                 deliveryState = DeliveryState.STORED_IN_MAILBOX
-                label = if (forcedTransport == ForcedTransportMode.TOR_SOCKS5) "Internet (Tor)" else "Internet bridge"
+                label = if (forcedTransport == ForcedTransportMode.TOR_SOCKS5) "Internet (Tor) · ${elapsedMs}ms" else "Internet bridge · ${elapsedMs}ms"
             }
 
             ntfySent -> {
                 deliveryState = DeliveryState.STORED_IN_MAILBOX
-                label = if (forcedTransport == ForcedTransportMode.TOR_SOCKS5) "Dropbox (Tor)" else "Encrypted dropbox"
+                label = if (forcedTransport == ForcedTransportMode.TOR_SOCKS5) "Dropbox (Tor) · ${elapsedMs}ms" else "Encrypted dropbox · ${elapsedMs}ms"
             }
 
             nodeSent -> {
                 deliveryState = DeliveryState.STORED_IN_MAILBOX
-                label = "Personal node"
-            }
-
-            mqttSent -> {
-                deliveryState = DeliveryState.HANDED_TO_NETWORK
-                label = "Message broker"
+                label = "Personal node · ${elapsedMs}ms"
             }
 
             else -> {
@@ -1860,6 +1967,7 @@ class RustBackedEngine(
                 OutboxRetryWorker.enqueueImmediate(context)
             }
         }
+        pushLiveEvent("Sent via $label", "message")
         updateCounters()
 
         return ChatMessage(
@@ -2004,28 +2112,6 @@ class RustBackedEngine(
         }
         updateCounters()
         return remaining
-    }
-
-    private suspend fun pollNtfyInboxFast() {
-        val me = localProfile ?: return
-        if (forcedTransport == ForcedTransportMode.LOCAL_ONLY) return
-        val since = if (ntfyInitialPollDone.compareAndSet(false, true)) "all" else "2m"
-        val topics = buildList {
-            add("dm-${me.publicKeyHex.take(16)}")
-            add(selfSyncTopic(me.publicKeyHex))
-            groupKeys.keys.forEach { add("grp-$it") }
-        }
-        var anyOk = false
-        for (t in topics.take(8)) {
-            val blobs = ntfyTransport.pollTopic(activeInstances, t, since = since)
-            if (blobs.isNotEmpty()) {
-                anyOk = true
-                blobs.forEach { handleIncomingEnvelope(it, "Encrypted dropbox") }
-            }
-        }
-        if (anyOk) {
-            updateTransport("ntfy", true, 0, "Synced mailbox")
-        }
     }
 
     private suspend fun pollInternetMailboxes() {
@@ -2203,11 +2289,23 @@ class RustBackedEngine(
         return runCatching { String(bytes, Charsets.UTF_8) }.getOrNull()
     }
 
+    private fun markSeenOnce(id: String): Boolean {
+        synchronized(seenOrder) {
+            if (!seenMessageIds.add(id)) return false
+            seenOrder.addLast(id)
+            while (seenOrder.size > 4096) {
+                val oldest = seenOrder.removeFirstOrNull() ?: break
+                seenMessageIds.remove(oldest)
+            }
+            return true
+        }
+    }
+
     internal fun handleIncomingEnvelope(envelopeJson: String, transportLabel: String) {
         val obj = runCatching { json.parseToJsonElement(envelopeJson).jsonObject }.getOrNull() ?: return
         val type = obj["type"]?.jsonPrimitive?.content ?: "msg"
         val msgId = obj["id"]?.jsonPrimitive?.content ?: return
-        if (!seenMessageIds.add(msgId)) return
+        if (!markSeenOnce(msgId)) return
         val me = localProfile ?: return
 
         if (type == "sealed_v2") {
@@ -2345,7 +2443,19 @@ class RustBackedEngine(
             val shardStr = obj["shard"]?.jsonPrimitive?.content ?: return
             val shardObj = runCatching { json.parseToJsonElement(shardStr).jsonObject }.getOrNull() ?: return
             val shardIdx = shardObj["idx"]?.jsonPrimitive?.intOrNull ?: return
-            val map = shardBuffer.getOrPut(origId) { ConcurrentHashMap() }
+            val map = synchronized(shardOrder) {
+                val existing = shardBuffer[origId]
+                if (existing != null) {
+                    existing
+                } else {
+                    while (shardOrder.size >= 64) {
+                        val oldest = shardOrder.removeFirstOrNull() ?: break
+                        shardBuffer.remove(oldest)
+                    }
+                    shardOrder.addLast(origId)
+                    ConcurrentHashMap<Int, String>().also { shardBuffer[origId] = it }
+                }
+            }
             map.putIfAbsent(shardIdx, shardStr)
             if (map.size >= 3) {
                 val restoredB64 = NativeCryptoBridge.erasureDecodeBase64(3, 2, sLen, oLen, "[${map.values.joinToString(",")}]")
@@ -2444,7 +2554,7 @@ class RustBackedEngine(
         }
 
         val senderKey = obj["sender"]?.jsonPrimitive?.content ?: return
-        if (senderKey == me.publicKeyHex) return
+        if (senderKey == me.publicKeyHex || blockedPeerKeys.contains(senderKey)) return
         val senderX = obj["senderX"]?.jsonPrimitive?.content?.ifBlank { senderKey } ?: senderKey
         val senderName = obj["senderName"]?.jsonPrimitive?.content ?: "Peer"
         val isGroup = obj["group"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() == true
@@ -2503,7 +2613,7 @@ class RustBackedEngine(
         if (innerText.isBlank()) return
         val inner = runCatching { json.parseToJsonElement(innerText).jsonObject }.getOrNull() ?: return
         val senderEd = inner["sender"]?.jsonPrimitive?.content.orEmpty()
-        if (senderEd.length != 64 || senderEd == me.publicKeyHex) return
+        if (senderEd.length != 64 || senderEd == me.publicKeyHex || blockedPeerKeys.contains(senderEd)) return
         val senderX = inner["senderX"]?.jsonPrimitive?.content?.takeIf { it.length == 64 } ?: senderEd
         val senderName = inner["senderName"]?.jsonPrimitive?.content.orEmpty().ifBlank { "Peer" }
         val seq = inner["seq"]?.jsonPrimitive?.longOrNull ?: System.currentTimeMillis()
@@ -2521,7 +2631,7 @@ class RustBackedEngine(
                 shortFingerprint = senderEd.take(4).uppercase(),
                 tags = emptyList(),
                 coarseLocationLabel = peerMap[senderEd]?.coarseLocationLabel ?: transportLabel,
-                hopCount = 1,
+                hopCount = if (transportLabel.contains("Direct local")) 1 else 3,
                 isNearbyRadio = transportLabel.contains("Direct local"),
                 isContact = true,
                 lastSeenEpochSec = ts,
@@ -2644,6 +2754,11 @@ class RustBackedEngine(
         recomputePlainStatus()
     }
 
+    override suspend fun setBlockedPeerKeys(keys: Set<String>) {
+        blockedPeerKeys.clear()
+        blockedPeerKeys.addAll(keys)
+    }
+
     override suspend fun pairNodeByCode(pairingCode: String): Result<String> {
         val parsed = InviteCodec.parse(pairingCode)
         return when (parsed) {
@@ -2720,6 +2835,16 @@ class RustBackedEngine(
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 val now = System.currentTimeMillis()
+                val newLanIp = DirectTcpTransport.findLocalLanIpv4()
+                if (newLanIp.isNotBlank() && newLanIp != directTcp.localLanIp) {
+                    scope.launch {
+                        runCatching { directTcp.start(4001) }
+                        val listenPort = directTcp.listeningPort.takeIf { it > 0 } ?: 4001
+                        runCatching { mdnsBridge?.start(listenPort) }
+                        val cookie = localProfile?.publicKeyHex?.take(12).orEmpty().ifBlank { "whinechat" }
+                        runCatching { NativeCryptoBridge.lsdStart(listenPort, cookie) }
+                    }
+                }
                 if (reachabilityInFlight.get() || now - lastReachabilityMs.get() < 5_000L) return
                 scope.launch {
                     runCatching { refreshReachability() }

@@ -423,6 +423,171 @@ class TransportDeliveryMatrixTest {
             ?.substringAfter(':')?.trim()
     }
 
+    @Test
+    fun ntfyStreamingSseDeliversImmediatelyOnLocalServer() = runBlocking {
+        val server = ServerSocket(0)
+        val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+        val acceptThread = thread(isDaemon = true) {
+            val s = runCatching { server.accept() }.getOrNull() ?: return@thread
+            s.use { sock ->
+                val reader = BufferedReader(InputStreamReader(sock.getInputStream(), Charsets.UTF_8))
+                reader.readLine()
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (line.isEmpty()) break
+                }
+                val out = sock.getOutputStream()
+                out.write("HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n".toByteArray())
+                out.flush()
+                Thread.sleep(150)
+                val line = """{"event":"message","message":"{\"type\":\"sealed_v2\",\"id\":\"sse-fast-1\"}"}""" + "\n"
+                out.write(line.toByteArray(Charsets.UTF_8))
+                out.flush()
+                while (!stop.get()) Thread.sleep(50)
+            }
+        }
+        val received = CopyOnWriteArrayList<String>()
+        val latch = CountDownLatch(1)
+        val stopped = java.util.concurrent.atomic.AtomicBoolean(false)
+        val transport = NtfyMailboxTransport().apply { allowLoopbackHttpForTest = true }
+        val inst = listOf(
+            InstanceEntry("local-ntfy", "ntfy", "http://127.0.0.1:${server.localPort}", "test", true, 1f, 1, true),
+        )
+        val startNs = System.nanoTime()
+        val streamThread = thread(isDaemon = true) {
+            runBlocking {
+                transport.streamTopics(
+                    instancesProvider = { inst },
+                    topicsProvider = { listOf("dm-bob") },
+                    isStopped = { stopped.get() },
+                    onEnvelope = { env ->
+                        received += env
+                        latch.countDown()
+                    },
+                )
+            }
+        }
+        try {
+            assertTrue("ntfy stream did not deliver within 2s", latch.await(2, TimeUnit.SECONDS))
+            val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+            assertTrue("Expected fast streaming (<1800ms), got ${elapsedMs}ms", elapsedMs < 1800L)
+            assertTrue(received.first().contains("sse-fast-1"))
+        } finally {
+            stopped.set(true)
+            stop.set(true)
+            transport.restartStream()
+            runCatching { server.close() }
+            streamThread.join(1_000)
+            acceptThread.join(1_000)
+        }
+    }
+
+    @Test
+    fun mqttBrokerCooldownSkipsUnreachableBrokerAndDeliversFast() = runBlocking {
+        val deadServer = ServerSocket(0)
+        val deadPort = deadServer.localPort
+        deadServer.close()
+
+        val goodServer = ServerSocket(0)
+        val goodPort = goodServer.localPort
+        val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+        val pubCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val acceptThread = thread(isDaemon = true) {
+            while (!stop.get()) {
+                val s = runCatching { goodServer.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) {
+                    s.use { sock ->
+                        val inp = sock.getInputStream()
+                        val out = sock.getOutputStream()
+                        while (true) {
+                            val hdr = runCatching { inp.read() }.getOrDefault(-1)
+                            if (hdr < 0) break
+                            val rem = readMqttVarInt(inp) ?: break
+                            readExact(inp, rem) ?: break
+                            when (hdr and 0xF0) {
+                                0x10 -> { out.write(byteArrayOf(0x20, 0x02, 0x00, 0x00)); out.flush() }
+                                0x30 -> pubCount.incrementAndGet()
+                                0xC0 -> { out.write(byteArrayOf(0xD0.toByte(), 0x00)); out.flush() }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        try {
+            val deadInst = InstanceEntry("m-dead", "mqtt", "tcp://127.0.0.1:$deadPort", "test", true, 1f, 1, true)
+            val goodInst = InstanceEntry("m-good", "mqtt", "tcp://127.0.0.1:$goodPort", "test", true, 1f, 1, true)
+            val res1 = MqttCarrierTransport.publishOnce(listOf(deadInst, goodInst), "dm-bob", """{"id":"cd-1"}""", "cd-1")
+            assertTrue("Expected fallback publish to good broker to succeed", res1.first)
+            val deadEp = MqttEndpoint("127.0.0.1", deadPort, false)
+            assertTrue("Dead broker should enter cooldown", MqttCarrierTransport.isBrokerCooledDown(deadEp))
+            assertEquals(goodPort, MqttCarrierTransport.orderedBrokers(listOf(deadInst, goodInst)).first().port)
+            val res2 = MqttCarrierTransport.publishOnce(listOf(deadInst, goodInst), "dm-bob", """{"id":"cd-2"}""", "cd-2")
+            assertTrue(res2.first)
+            assertEquals(2, pubCount.get())
+        } finally {
+            stop.set(true)
+            runCatching { goodServer.close() }
+            acceptThread.join(1_000)
+        }
+    }
+
+    @Test
+    fun nostrRelayTransportEnsureConnectedAndCloseBeforeResubscribe() {
+        val frames = CopyOnWriteArrayList<String>()
+        val closeLatch = CountDownLatch(1)
+        val server = ServerSocket(0)
+        val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+        val acceptThread = thread(isDaemon = true) {
+            while (!stop.get()) {
+                val s = runCatching { server.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) {
+                    s.use { sock ->
+                        val inp = BufferedInputStream(sock.getInputStream())
+                        val out = sock.getOutputStream()
+                        val key = readWsUpgradeKey(inp) ?: return@use
+                        val accept = Base64.getEncoder().encodeToString(
+                            MessageDigest.getInstance("SHA-1").digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray()),
+                        )
+                        out.write(
+                            ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n\r\n")
+                                .toByteArray(),
+                        )
+                        out.flush()
+                        while (!stop.get()) {
+                            val text = readWsTextFrame(inp) ?: break
+                            frames += text
+                            if (text.contains("\"CLOSE\",\"wc-inbox\"")) closeLatch.countDown()
+                        }
+                    }
+                }
+            }
+        }
+        val opened = CountDownLatch(1)
+        val transport = NostrRelayTransport(
+            onPeerDiscovered = { _, _ -> },
+            onIncomingCipherEnvelope = {},
+            onRelayAcceptedEvent = { _, _ -> },
+            onStatusChanged = { c, _, _, _ -> if (c > 0) opened.countDown() },
+        ).apply { allowLoopbackWsForTest = true }
+        try {
+            val inst = listOf(
+                InstanceEntry("local-nostr", "nostr", "ws://127.0.0.1:${server.localPort}", "test", true, 1f, 1, true),
+            )
+            transport.configureIdentity("11".repeat(32), "22".repeat(32))
+            transport.start(inst, maxRelays = 1)
+            assertTrue("Local Nostr relay did not open", opened.await(5, TimeUnit.SECONDS))
+            transport.ensureConnected()
+            transport.addInboxTopic("grp-test123")
+            assertTrue("Expected CLOSE before wc-inbox REQ", closeLatch.await(5, TimeUnit.SECONDS))
+        } finally {
+            transport.stop()
+            stop.set(true)
+            runCatching { server.close() }
+            acceptThread.join(1_000)
+        }
+    }
+
     private fun readWsTextFrame(inp: InputStream): String? {
         val b0 = inp.read()
         val b1 = inp.read()

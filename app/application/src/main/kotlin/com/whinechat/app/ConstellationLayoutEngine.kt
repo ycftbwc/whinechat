@@ -18,6 +18,7 @@ data class GraphNode(
     val vy: Float = 0f,
     val radius: Float = 18f,
     val sharedHighlight: Boolean = false,
+    val ringHint: Float = 0f,
 )
 
 data class GraphEdge(
@@ -130,12 +131,17 @@ object ConstellationLayoutEngine {
         model: ConstellationGraphModel,
         reducedMotion: Boolean = false,
         iterationsOverride: Int? = null,
+        previous: ConstellationGraphModel? = null,
+        concentricRingsByHop: Boolean = false,
     ): ConstellationGraphModel {
         if (model.nodes.isEmpty()) return model
         val n = model.nodes.size
         val theta = if (n > 80) 0.9f else 0.7f
+        val prevById = previous?.nodes?.associateBy { it.id }.orEmpty()
+        val warmStart = prevById.isNotEmpty() && !concentricRingsByHop
         val iterations = iterationsOverride ?: when {
             reducedMotion -> 12
+            warmStart && n <= 80 -> 24
             n > 150 -> 36
             n > 50 -> 55
             else -> 75
@@ -154,12 +160,20 @@ object ConstellationLayoutEngine {
 
         model.nodes.forEachIndexed { idx, node ->
             idToIndex[node.id] = idx
+            val prevNode = prevById[node.id]
             if (node.kind == GraphNodeKind.ME) {
                 xs[idx] = 0f
                 ys[idx] = 0f
+            } else if (prevNode != null && !concentricRingsByHop) {
+                xs[idx] = prevNode.x
+                ys[idx] = prevNode.y
             } else {
                 val angle = (idx * 2.3999632f)
-                val ring = if (node.kind == GraphNodeKind.TAG) 110f else 220f
+                val ring = when {
+                    concentricRingsByHop && node.ringHint > 0f -> node.ringHint
+                    node.kind == GraphNodeKind.TAG -> 110f
+                    else -> 220f
+                }
                 xs[idx] = cos(angle) * ring + (idx % 5) * 3f
                 ys[idx] = sin(angle) * ring + (idx % 3) * 3f
             }
@@ -187,6 +201,13 @@ object ConstellationLayoutEngine {
                 root.accumulateRepulsion(i, xs[i], ys[i], theta, repulsion, fOut)
                 fxs[i] += fOut[0] - xs[i] * centerGravity
                 fys[i] += fOut[1] - ys[i] * centerGravity
+                val ring = model.nodes[i].ringHint
+                if (concentricRingsByHop && ring > 0f) {
+                    val dist = sqrt(xs[i] * xs[i] + ys[i] * ys[i] + EPSILON)
+                    val pull = (ring - dist) * 0.08f
+                    fxs[i] += (xs[i] / dist) * pull
+                    fys[i] += (ys[i] / dist) * pull
+                }
             }
 
             for (edge in model.edges) {

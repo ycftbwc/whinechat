@@ -134,19 +134,22 @@ class MainViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val networkSnapshot: StateFlow<NetworkSnapshot> = engine.networkSnapshot
-    val discoveredPeers: StateFlow<List<PeerSummary>> = combine(engine.discoveredPeers, tags) { rawPeers, myTags ->
+    val discoveredPeers: StateFlow<List<PeerSummary>> = combine(engine.discoveredPeers, tags, blocklist) { rawPeers, myTags, blocked ->
+        val blockedKeys = blocked.filterNot { it.isMutedOnly }.map { it.peerKeyHex }.toSet()
         val myKeys = myTags.associateBy { it.canonicalKey }
-        rawPeers.map { peer ->
-            val shared = peer.tags.filter { myKeys.containsKey(it.trim().lowercase()) }
-            val score = (shared.size * 1.5f) + (if (peer.isNearbyRadio) 1.0f else 0.2f)
-            peer.copy(
-                matchExplanation = MatchExplanation(
-                    sharedTags = shared,
-                    coarseDistanceLabel = peer.coarseLocationLabel,
-                    score = score,
-                ),
-            )
-        }.sortedByDescending { it.matchExplanation.score }
+        rawPeers
+            .filterNot { it.publicKeyHex in blockedKeys }
+            .map { peer ->
+                val shared = peer.tags.filter { myKeys.containsKey(it.trim().lowercase()) }
+                val score = (shared.size * 1.5f) + (if (peer.isNearbyRadio) 1.0f else 0.2f)
+                peer.copy(
+                    matchExplanation = MatchExplanation(
+                        sharedTags = shared,
+                        coarseDistanceLabel = peer.coarseLocationLabel,
+                        score = score,
+                    ),
+                )
+            }.sortedByDescending { it.matchExplanation.score }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _totpSecret = MutableStateFlow("")
@@ -248,7 +251,11 @@ class MainViewModel(
                 re.loadPairedNodes(identityRepo.loadPairedNodes())
                 re.loadPersistedPeerContacts(identityRepo.loadPeerContacts())
             }
+            val savedMode = identityRepo.loadMeshMode()?.let { runCatching { MeshMode.valueOf(it) }.getOrNull() } ?: MeshMode.MESH_PLUS
+            val savedCapMb = identityRepo.loadDailyCapMb() ?: 1024
+            engine.setDailyDataCapMb(savedCapMb)
             engine.start()
+            engine.setMeshMode(savedMode)
             refreshPassiveSignals()
             _totpSecret.value = identityRepo.getOrCreateTotpSecret { NativeCryptoBridge.generateTotpSecretBase32() }
 
@@ -347,6 +354,12 @@ class MainViewModel(
             launch {
                 instances.collect { list ->
                     if (list.isNotEmpty()) engine.syncInstances(list)
+                }
+            }
+            launch {
+                blocklist.collect { entries ->
+                    val blockedKeys = entries.filterNot { it.isMutedOnly }.map { it.peerKeyHex }.toSet()
+                    engine.setBlockedPeerKeys(blockedKeys)
                 }
             }
         }
@@ -740,7 +753,10 @@ class MainViewModel(
     }
 
     fun setMeshMode(mode: MeshMode) {
-        viewModelScope.launch { engine.setMeshMode(mode) }
+        viewModelScope.launch {
+            identityRepo.saveMeshMode(mode.name)
+            engine.setMeshMode(mode)
+        }
     }
 
     fun refreshReachability() {
@@ -787,7 +803,10 @@ class MainViewModel(
     }
 
     fun setDailyDataCapMb(mb: Int) {
-        viewModelScope.launch { engine.setDailyDataCapMb(mb) }
+        viewModelScope.launch {
+            identityRepo.saveDailyCapMb(mb)
+            engine.setDailyDataCapMb(mb)
+        }
     }
 
     fun createChatRequest(peer: PeerSummary): String {

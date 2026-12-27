@@ -1,12 +1,16 @@
 package com.whinechat.network
 
 import com.whinechat.model.InstanceEntry
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
+import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
@@ -24,6 +28,25 @@ data class MqttEndpoint(
  */
 object MqttCarrierTransport {
     const val MAX_PUBLISH_BYTES = 16 * 1024
+    private const val BROKER_COOLDOWN_MS = 300_000L
+    private val failedBrokerUntil = ConcurrentHashMap<String, Long>()
+
+    internal fun brokerKey(ep: MqttEndpoint): String = "${ep.host}:${ep.port}"
+
+    internal fun isBrokerCooledDown(ep: MqttEndpoint, nowMs: Long = System.currentTimeMillis()): Boolean =
+        (failedBrokerUntil[brokerKey(ep)] ?: 0L) > nowMs
+
+    internal fun orderedBrokers(
+        instances: List<InstanceEntry>,
+        nowMs: Long = System.currentTimeMillis(),
+    ): List<MqttEndpoint> {
+        val all = instances
+            .filter { it.enabled && it.kind == "mqtt" }
+            .mapNotNull { parseEndpoint(it.address) }
+            .distinctBy { brokerKey(it) }
+        val healthy = all.filterNot { isBrokerCooledDown(it, nowMs) }
+        return if (healthy.isNotEmpty()) healthy else all
+    }
 
     fun parseEndpoint(raw: String): MqttEndpoint? {
         val lower = raw.trim().lowercase()
@@ -116,9 +139,7 @@ object MqttCarrierTransport {
     ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
         val body = payloadJson.toByteArray(Charsets.UTF_8)
         if (body.size > MAX_PUBLISH_BYTES) return@withContext false to "Payload exceeds MQTT cap"
-        val brokers = instances
-            .filter { it.enabled && it.kind == "mqtt" }
-            .mapNotNull { parseEndpoint(it.address) }
+        val brokers = orderedBrokers(instances)
         if (brokers.isEmpty()) return@withContext false to "No MQTT brokers enabled"
 
         val clientId = "wc-${(System.nanoTime() and 0xFFFFFF).toString(16)}"
@@ -142,7 +163,12 @@ object MqttCarrierTransport {
                     true
                 }
             }.getOrDefault(false)
-            if (ok) return@withContext true to "${if (ep.useTls) "tls://" else ""}${ep.host}:${ep.port}"
+            if (ok) {
+                failedBrokerUntil.remove(brokerKey(ep))
+                return@withContext true to "${if (ep.useTls) "tls://" else ""}${ep.host}:${ep.port}"
+            } else {
+                failedBrokerUntil[brokerKey(ep)] = System.currentTimeMillis() + BROKER_COOLDOWN_MS
+            }
         }
         false to "MQTT brokers unreachable"
     }
@@ -153,12 +179,9 @@ object MqttCarrierTransport {
         timeoutMs: Int = 2_000,
     ): List<String> = withContext(Dispatchers.IO) {
         if (topics.isEmpty()) return@withContext emptyList()
-        val ep = instances
-            .filter { it.enabled && it.kind == "mqtt" }
-            .mapNotNull { parseEndpoint(it.address) }
-            .firstOrNull() ?: return@withContext emptyList()
+        val ep = orderedBrokers(instances).firstOrNull() ?: return@withContext emptyList()
         val collected = LinkedHashSet<String>()
-        runCatching {
+        val connected = runCatching {
             openConnectedSocket(ep, timeoutMs = 3_500).use { s ->
                 s.soTimeout = timeoutMs
                 val out = s.getOutputStream()
@@ -166,7 +189,7 @@ object MqttCarrierTransport {
                 out.write(encodeConnect("wc-sub-${(System.nanoTime() and 0xFFFFFF).toString(16)}"))
                 out.flush()
                 val connAck = readExact(inp, 4)
-                if (connAck == null || connAck[0] != 0x20.toByte() || connAck[3] != 0x00.toByte()) return@use
+                if (connAck == null || connAck[0] != 0x20.toByte() || connAck[3] != 0x00.toByte()) return@runCatching false
                 topics.take(6).forEachIndexed { idx, t ->
                     out.write(encodeSubscribe(idx + 1, "whinechat/v1/$t/#"))
                 }
@@ -190,9 +213,90 @@ object MqttCarrierTransport {
                         }
                     }
                 }
+                true
             }
+        }.getOrDefault(false)
+        if (connected) {
+            failedBrokerUntil.remove(brokerKey(ep))
+        } else {
+            failedBrokerUntil[brokerKey(ep)] = System.currentTimeMillis() + BROKER_COOLDOWN_MS
         }
         collected.toList()
+    }
+
+    /**
+     * Persistent TLS 8883 subscriber loop delivering incoming MQTT PUBLISH
+     * envelopes immediately with keepalive PINGREQ frames.
+     */
+    suspend fun runPersistentSubscriber(
+        instancesProvider: () -> List<InstanceEntry>,
+        topicsProvider: () -> List<String>,
+        isStopped: () -> Boolean,
+        onEnvelope: (String) -> Unit,
+        onStatus: (Boolean, String) -> Unit = { _, _ -> },
+    ) = withContext(Dispatchers.IO) {
+        var backoffMs = 2_000L
+        while (!isStopped()) {
+            val brokers = orderedBrokers(instancesProvider())
+            val topics = topicsProvider().distinct().take(6)
+            val ep = brokers.firstOrNull()
+            if (ep == null || topics.isEmpty()) {
+                delay(3_000L)
+                continue
+            }
+            try {
+                openConnectedSocket(ep, timeoutMs = 4_000).use { s ->
+                    s.soTimeout = 45_000
+                    val out = s.getOutputStream()
+                    val inp = s.getInputStream()
+                    out.write(encodeConnect("wc-live-${(System.nanoTime() and 0xFFFFFF).toString(16)}", keepAliveSec = 60))
+                    out.flush()
+                    val connAck = readExact(inp, 4)
+                    if (connAck == null || connAck[0] != 0x20.toByte() || connAck[3] != 0x00.toByte()) {
+                        failedBrokerUntil[brokerKey(ep)] = System.currentTimeMillis() + BROKER_COOLDOWN_MS
+                        return@use
+                    }
+                    failedBrokerUntil.remove(brokerKey(ep))
+                    topics.forEachIndexed { idx, t ->
+                        out.write(encodeSubscribe(idx + 1, "whinechat/v1/$t/#"))
+                    }
+                    out.flush()
+                    backoffMs = 2_000L
+                    onStatus(true, "Live (${ep.host}:${ep.port})")
+                    while (!isStopped()) {
+                        val header = try {
+                            inp.read()
+                        } catch (_: SocketTimeoutException) {
+                            out.write(encodePingReq())
+                            out.flush()
+                            continue
+                        }
+                        if (header < 0) break
+                        val remLen = readVarInt(inp) ?: break
+                        val frame = readExact(inp, remLen) ?: break
+                        val pktType = header and 0xF0
+                        if (pktType == 0x90 || pktType == 0xD0) continue
+                        if (pktType == 0x30 && frame.size >= 2) {
+                            val tLen = ((frame[0].toInt() and 0xFF) shl 8) or (frame[1].toInt() and 0xFF)
+                            val bodyStart = 2 + tLen
+                            if (bodyStart < frame.size) {
+                                val text = String(frame, bodyStart, frame.size - bodyStart, Charsets.UTF_8)
+                                if (text.startsWith("{")) onEnvelope(text)
+                            }
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                failedBrokerUntil[brokerKey(ep)] = System.currentTimeMillis() + BROKER_COOLDOWN_MS
+            }
+            if (!isStopped()) {
+                onStatus(false, "Reconnecting…")
+                delay(backoffMs)
+                backoffMs = (backoffMs * 2L).coerceAtMost(20_000L)
+            }
+        }
     }
 
     private fun readVarInt(inp: InputStream): Int? {

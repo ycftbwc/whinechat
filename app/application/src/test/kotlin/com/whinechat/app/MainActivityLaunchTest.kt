@@ -81,9 +81,52 @@ class MainActivityLaunchTest {
         )
         assertTrue(preserved.first { it.key == "language_primary" }.enabled)
         assertTrue(preserved.first { it.key == "timezone_region" }.enabled)
+        assertTrue(!preserved.first { it.key == "timezone_region" }.suggestedTag.isNullOrBlank())
         preserved.firstOrNull { it.key == "country_region" }?.let {
             assertTrue(it.enabled)
         }
+    }
+
+    @Test
+    fun defaultsAreMeshPlusAndOneGbCapAndFiltersSeparateLocalFromRelay() {
+        val snap = com.whinechat.model.NetworkSnapshot()
+        org.junit.Assert.assertEquals(com.whinechat.model.MeshMode.MESH_PLUS, snap.meshMode)
+        org.junit.Assert.assertEquals(1024L * 1024L * 1024L, snap.dailyDataCapBytes)
+
+        val relayPeer = com.whinechat.model.PeerSummary(
+            publicKeyHex = "11".repeat(32),
+            displayName = "Remote",
+            shortFingerprint = "REMO",
+            tags = listOf("Rust"),
+            coarseLocationLabel = "Public relay",
+            hopCount = 3,
+            isNearbyRadio = false,
+            matchExplanation = com.whinechat.model.MatchExplanation(listOf("Rust"), "Public relay", 1.7f),
+        )
+        val localPeer = com.whinechat.model.PeerSummary(
+            publicKeyHex = "22".repeat(32),
+            displayName = "Local",
+            shortFingerprint = "LOCL",
+            tags = listOf("Rust"),
+            coarseLocationLabel = "Local Wi-Fi",
+            hopCount = 1,
+            isNearbyRadio = true,
+            matchExplanation = com.whinechat.model.MatchExplanation(listOf("Rust"), "Local Wi-Fi", 2.5f),
+        )
+        val (nearbyList, nearbyCaption) = filterPeersForMode(
+            listOf(relayPeer, localPeer),
+            "",
+            com.whinechat.model.DiscoveryMode.NEARBY_SHARED,
+        )
+        org.junit.Assert.assertEquals(listOf("Local"), nearbyList.map { it.displayName })
+        assertTrue(nearbyCaption.contains("1 of 2"))
+
+        val (nearestList, _) = filterPeersForMode(
+            listOf(relayPeer, localPeer),
+            "",
+            com.whinechat.model.DiscoveryMode.NEAREST_WITH_TAG,
+        )
+        org.junit.Assert.assertEquals(listOf("Local", "Remote"), nearestList.map { it.displayName })
     }
 
     @Test

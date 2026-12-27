@@ -1,15 +1,20 @@
 package com.whinechat.network
 
 import com.whinechat.model.InstanceEntry
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.BufferedReader
+import java.io.InputStreamReader
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.UnknownHostException
@@ -29,9 +34,9 @@ class NtfyMailboxTransport(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    private fun buildClient(doh: Boolean, tor: Boolean): OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
+    private fun buildClient(doh: Boolean, tor: Boolean, readTimeoutMs: Long = 8_000L): OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
         .apply {
             if (doh) dns(DohDnsResolver())
             if (tor) proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", 9050)))
@@ -41,7 +46,10 @@ class NtfyMailboxTransport(
     @Volatile private var activeDoh: Boolean = useDoh
     @Volatile private var activeTor: Boolean = torSocks5Enabled
     @Volatile private var useEmbeddedTor: Boolean = false
-    @Volatile private var client: OkHttpClient = buildClient(useDoh, torSocks5Enabled)
+    @Volatile internal var allowLoopbackHttpForTest: Boolean = false
+    @Volatile private var client: OkHttpClient = buildClient(useDoh, torSocks5Enabled, 8_000L)
+    @Volatile private var streamClient: OkHttpClient = buildClient(useDoh, torSocks5Enabled, 0L)
+    @Volatile private var activeStreamCall: Call? = null
     private val rateLimitedUntil = ConcurrentHashMap<String, Long>()
 
     fun configureRouting(doh: Boolean, tor: Boolean, embeddedTor: Boolean = false) {
@@ -49,7 +57,79 @@ class NtfyMailboxTransport(
         if (doh != activeDoh || tor != activeTor) {
             activeDoh = doh
             activeTor = tor
-            client = buildClient(doh, tor)
+            client = buildClient(doh, tor, 8_000L)
+            streamClient = buildClient(doh, tor, 0L)
+            restartStream()
+        }
+    }
+
+    fun restartStream() {
+        runCatching { activeStreamCall?.cancel() }
+        activeStreamCall = null
+    }
+
+    /**
+     * Persistent HTTPS JSON stream (like ntfy-android / SimpleX) subscribing to
+     * multiple sanitized topics in a single connection for sub-second delivery.
+     */
+    suspend fun streamTopics(
+        instancesProvider: () -> List<InstanceEntry>,
+        topicsProvider: () -> List<String>,
+        isStopped: () -> Boolean,
+        onEnvelope: (String) -> Unit,
+        onConnected: (String) -> Unit = {},
+    ) = withContext(Dispatchers.IO) {
+        var backoffMs = 2_000L
+        while (!isStopped()) {
+            val urls = ntfyBaseUrls(instancesProvider())
+            val topics = topicsProvider().map { sanitizeTopic(it) }.distinct().take(12)
+            if (urls.isEmpty() || topics.isEmpty()) {
+                delay(2_000L)
+                continue
+            }
+            val base = urls.first()
+            val streamUrl = "$base/${topics.joinToString(",")}/json?since=2m"
+            try {
+                val req = Request.Builder().url(streamUrl).get().build()
+                val call = streamClient.newCall(req)
+                activeStreamCall = call
+                call.execute().use { resp ->
+                    if (resp.code == 429) {
+                        rateLimitedUntil[base] = System.currentTimeMillis() + 300_000L
+                        return@use
+                    }
+                    if (!resp.isSuccessful) return@use
+                    onConnected(base)
+                    backoffMs = 2_000L
+                    val reader = BufferedReader(InputStreamReader(resp.body.byteStream(), Charsets.UTF_8))
+                    while (!isStopped()) {
+                        val line = reader.readLine() ?: break
+                        if (line.isBlank()) continue
+                        val obj = runCatching { json.parseToJsonElement(line).jsonObject }.getOrNull() ?: continue
+                        val evType = obj["event"]?.jsonPrimitive?.content
+                        if (evType == "keepalive" || evType == "open") {
+                            backoffMs = 2_000L
+                            continue
+                        }
+                        if (evType == "message") {
+                            val msg = obj["message"]?.jsonPrimitive?.content
+                            if (!msg.isNullOrBlank() && msg.startsWith("{")) {
+                                onEnvelope(msg)
+                            }
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Transient stream drop or restartStream() cancel; reconnect below.
+            } finally {
+                activeStreamCall = null
+            }
+            if (!isStopped()) {
+                delay(backoffMs)
+                backoffMs = (backoffMs * 2L).coerceAtMost(15_000L)
+            }
         }
     }
 
@@ -137,7 +217,10 @@ class NtfyMailboxTransport(
 
     internal fun ntfyBaseUrls(instances: List<InstanceEntry>, nowMs: Long = System.currentTimeMillis()): List<String> {
         val all = instances
-            .filter { it.enabled && it.kind == "ntfy" && it.address.startsWith("https://") }
+            .filter {
+                it.enabled && it.kind == "ntfy" &&
+                    (it.address.startsWith("https://") || (allowLoopbackHttpForTest && it.address.startsWith("http://127.0.0.1:")))
+            }
             .map { it.address.trimEnd('/') }
             .distinct()
             .sortedWith(compareBy<String>({ if (it == "https://ntfy.sh") 0 else 1 }, { it }))

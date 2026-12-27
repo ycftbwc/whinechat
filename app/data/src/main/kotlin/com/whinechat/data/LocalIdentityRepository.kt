@@ -3,6 +3,7 @@ package com.whinechat.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.whinechat.model.CoarseLocation
@@ -42,6 +43,8 @@ class LocalIdentityRepository(
     private val pairedNodesKey = stringPreferencesKey("paired_nodes_json")
     private val peerContactsKey = stringPreferencesKey("peer_contacts_json")
     private val unifiedPushKey = stringPreferencesKey("unified_push_endpoint")
+    private val meshModeKey = stringPreferencesKey("mesh_mode")
+    private val dailyCapMbKey = intPreferencesKey("daily_cap_mb")
 
     @Volatile
     var argon2Hasher: ((password: String, saltHex: String) -> String)? = null
@@ -192,6 +195,20 @@ class LocalIdentityRepository(
 
     suspend fun getUnifiedPushEndpoint(): String =
         context.identityStore.data.first()[unifiedPushKey].orEmpty()
+
+    suspend fun saveMeshMode(name: String) {
+        context.identityStore.edit { it[meshModeKey] = name }
+    }
+
+    suspend fun loadMeshMode(): String? =
+        context.identityStore.data.first()[meshModeKey]
+
+    suspend fun saveDailyCapMb(mb: Int) {
+        context.identityStore.edit { it[dailyCapMbKey] = mb.coerceAtLeast(0) }
+    }
+
+    suspend fun loadDailyCapMb(): Int? =
+        context.identityStore.data.first()[dailyCapMbKey]
 
     suspend fun disableDedicatedNodeMode() {
         context.identityStore.edit { it[dedicatedNodeKey] = false }

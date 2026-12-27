@@ -16,6 +16,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Short-lived BLE GATT burst channel paired with [BleMeshPresenceAdapter].
@@ -32,6 +33,7 @@ class BleGattMeshChannel(
         get() = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
 
     private var gattServer: BluetoothGattServer? = null
+    private val lastBurstMs = ConcurrentHashMap<String, Long>()
 
     private fun hasConnectPermission(): Boolean =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -114,22 +116,53 @@ class BleGattMeshChannel(
         outgoingBundle: ByteArray,
         onComplete: (helloBytes: ByteArray?) -> Unit,
     ) {
+        val list = if (outgoingBundle.isEmpty()) emptyList() else listOf(outgoingBundle)
+        exchangeBurst(device, list) { hello, _ -> onComplete(hello) }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun exchangeBurst(
+        device: BluetoothDevice,
+        outgoingBundles: List<ByteArray>,
+        onComplete: (helloBytes: ByteArray?, sentCount: Int) -> Unit,
+    ) {
         if (!hasConnectPermission()) {
-            onComplete(null)
+            onComplete(null, 0)
             return
         }
+        val devKey = device.address.orEmpty()
+        val now = System.currentTimeMillis()
+        if (devKey.isNotBlank() && now - (lastBurstMs[devKey] ?: 0L) < 5_000L) {
+            onComplete(null, 0)
+            return
+        }
+        if (devKey.isNotBlank()) lastBurstMs[devKey] = now
+
+        val queue = ArrayDeque(outgoingBundles.filter { it.isNotEmpty() }.take(8))
+        var maxChunkBytes = 20
+        var sentCount = 0
         var readHello: ByteArray? = null
         val gattCallback = object : BluetoothGattCallback() {
             override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
-                    runCatching { gatt.discoverServices() }.onFailure {
-                        gatt.close()
-                        onComplete(null)
+                    val requested = runCatching { gatt.requestMtu(512) }.getOrDefault(false)
+                    if (!requested) {
+                        runCatching { gatt.discoverServices() }.onFailure {
+                            gatt.close()
+                            onComplete(null, sentCount)
+                        }
                     }
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     gatt.close()
-                    onComplete(readHello)
+                    onComplete(readHello, sentCount)
                 }
+            }
+
+            override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
+                if (status == BluetoothGatt.GATT_SUCCESS && mtu > 23) {
+                    maxChunkBytes = (mtu - 3).coerceIn(20, 512)
+                }
+                runCatching { gatt.discoverServices() }.onFailure { gatt.disconnect() }
             }
 
             override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
@@ -145,7 +178,7 @@ class BleGattMeshChannel(
                 if (helloChar != null) {
                     runCatching { gatt.readCharacteristic(helloChar) }.onFailure { gatt.disconnect() }
                 } else {
-                    gatt.disconnect()
+                    writeNextChunkOrFinish(gatt, queue, maxChunkBytes)
                 }
             }
 
@@ -158,7 +191,7 @@ class BleGattMeshChannel(
                 if (status == BluetoothGatt.GATT_SUCCESS && characteristic.uuid == HELLO_CHAR_UUID) {
                     readHello = characteristic.value
                 }
-                writeBundleAndFinish(gatt, outgoingBundle)
+                writeNextChunkOrFinish(gatt, queue, maxChunkBytes)
             }
 
             override fun onCharacteristicRead(
@@ -170,7 +203,7 @@ class BleGattMeshChannel(
                 if (status == BluetoothGatt.GATT_SUCCESS && characteristic.uuid == HELLO_CHAR_UUID) {
                     readHello = value
                 }
-                writeBundleAndFinish(gatt, outgoingBundle)
+                writeNextChunkOrFinish(gatt, queue, maxChunkBytes)
             }
 
             override fun onCharacteristicWrite(
@@ -178,20 +211,25 @@ class BleGattMeshChannel(
                 characteristic: BluetoothGattCharacteristic,
                 status: Int,
             ) {
-                gatt.disconnect()
+                if (status == BluetoothGatt.GATT_SUCCESS) sentCount += 1
+                writeNextChunkOrFinish(gatt, queue, maxChunkBytes)
             }
         }
         runCatching {
             device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
         }.onFailure {
-            onComplete(null)
+            onComplete(null, 0)
         }
     }
 
     @Suppress("DEPRECATION")
     @SuppressLint("MissingPermission")
-    private fun writeBundleAndFinish(gatt: BluetoothGatt, outgoingBundle: ByteArray) {
-        if (outgoingBundle.isEmpty()) {
+    private fun writeNextChunkOrFinish(
+        gatt: BluetoothGatt,
+        queue: ArrayDeque<ByteArray>,
+        maxChunkBytes: Int,
+    ) {
+        val next = queue.removeFirstOrNull() ?: run {
             gatt.disconnect()
             return
         }
@@ -200,15 +238,16 @@ class BleGattMeshChannel(
             gatt.disconnect()
             return
         }
+        val payload = next.take(maxChunkBytes).toByteArray()
         val ok = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 gatt.writeCharacteristic(
                     bundleChar,
-                    outgoingBundle.take(512).toByteArray(),
+                    payload,
                     BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
                 ) == 0
             } else {
-                bundleChar.value = outgoingBundle.take(512).toByteArray()
+                bundleChar.value = payload
                 gatt.writeCharacteristic(bundleChar)
             }
         }.getOrDefault(false)

@@ -95,6 +95,7 @@ class NostrRelayTransport(
     private var localSeedHex: String = ""
     private var localEd25519Hex: String = ""
     @Volatile private var poolUrls: List<String> = emptyList()
+    @Volatile internal var allowLoopbackWsForTest: Boolean = false
     private val idByUrl = ConcurrentHashMap<String, String>()
 
     fun configureIdentity(seedHex: String, ed25519Hex: String) {
@@ -150,7 +151,10 @@ class NostrRelayTransport(
      * or disabled by the user, and tops up only if under target.
      */
     fun updatePool(instances: List<InstanceEntry>, maxRelays: Int = targetCount.get().coerceAtLeast(5)) {
-        val enabledRelays = instances.filter { it.enabled && it.kind == "nostr" && it.address.startsWith("wss://") }
+        val enabledRelays = instances.filter {
+            it.enabled && it.kind == "nostr" &&
+                (it.address.startsWith("wss://") || (allowLoopbackWsForTest && it.address.startsWith("ws://127.0.0.1:")))
+        }
         enabledRelays.forEach { idByUrl[it.address.trim()] = it.id }
         val newUrls = enabledRelays.map { it.address.trim() }.distinct()
         poolUrls = newUrls
@@ -262,6 +266,17 @@ class NostrRelayTransport(
                     latencies.remove(url)
                     if (wasTracked && !isStopped.get() && code != 1000) {
                         emitStatus()
+                        val now = System.currentTimeMillis()
+                        val lastRep = lastFailureReplaceMs.get()
+                        if ((openSockets.keys + pendingSockets.keys).size < targetCount.get() && now - lastRep >= 5_000L) {
+                            if (lastFailureReplaceMs.compareAndSet(lastRep, now)) {
+                                val replacement = poolUrls.firstOrNull {
+                                    !openSockets.containsKey(it) && !pendingSockets.containsKey(it) &&
+                                        (failedUrlCooldowns[it] ?: 0L) <= now
+                                }
+                                if (replacement != null) connectRelay(replacement)
+                            }
+                        }
                     }
                 }
             },
@@ -299,6 +314,7 @@ class NostrRelayTransport(
 
     private fun subscribeInbox(ws: WebSocket) {
         if (inboxTopics.isEmpty()) return
+        ws.send("""["CLOSE","wc-inbox"]""")
         val req = buildJsonArray {
             add("REQ")
             add("wc-inbox")
@@ -311,6 +327,19 @@ class NostrRelayTransport(
             )
         }.toString()
         ws.send(req)
+    }
+
+    /** Re-tops up relay sockets dropped by NAT/carrier idle timeouts. */
+    fun ensureConnected() {
+        if (isStopped.get() || poolUrls.isEmpty()) return
+        val needed = targetCount.get() - trackedRelayCount()
+        if (needed <= 0) return
+        val now = System.currentTimeMillis()
+        poolUrls
+            .filter { !openSockets.containsKey(it) && !pendingSockets.containsKey(it) && !rejectedPublishRelays.contains(it) }
+            .filter { (failedUrlCooldowns[it] ?: 0L) <= now }
+            .take(needed)
+            .forEach { connectRelay(it) }
     }
 
     private fun refreshInboxSubscriptions() {
@@ -405,7 +434,7 @@ class NostrRelayTransport(
             add(subId)
             add(
                 buildJsonObject {
-                    put("kinds", buildJsonArray { add(30079) })
+                    put("kinds", buildJsonArray { add(30078); add(30079) })
                     put("#t", buildJsonArray { add(filterTopic) })
                 },
             )
@@ -454,7 +483,7 @@ class NostrRelayTransport(
                             shortFingerprint = fp,
                             tags = tags + extraTags,
                             coarseLocationLabel = "Public relay",
-                            hopCount = 1,
+                            hopCount = 3,
                             isNearbyRadio = false,
                             matchExplanation = MatchExplanation(emptyList(), "Public relay", 1.0f),
                             lastSeenEpochSec = createdAt,

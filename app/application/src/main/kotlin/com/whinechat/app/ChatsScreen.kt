@@ -56,6 +56,7 @@ import com.whinechat.designsystem.StatePlaceholder
 import com.whinechat.designsystem.TagPill
 import com.whinechat.model.ChatMessage
 import com.whinechat.model.ChatThread
+import com.whinechat.model.LiveActivityEvent
 import com.whinechat.model.PeerSummary
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -599,6 +600,7 @@ fun ConversationScreen(
     modifier: Modifier = Modifier,
     inviteLinkForThread: String? = null,
     onRotateGroupKey: () -> Unit = {},
+    recentEvents: List<LiveActivityEvent> = emptyList(),
 ) {
     val context = LocalContext.current
     var draft by remember { mutableStateOf("") }
@@ -722,6 +724,12 @@ fun ConversationScreen(
                                         )
                                     }
                                 }
+                            } else if (msg.transportLabel.isNotBlank()) {
+                                Text(
+                                    text = "Via ${msg.transportLabel}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = fg.copy(alpha = 0.65f),
+                                )
                             }
                         }
                     }
@@ -815,6 +823,24 @@ fun ConversationScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+                val routeEvents = recentEvents.filter { it.category == "message" || it.category == "transport" }.take(8)
+                if (routeEvents.isNotEmpty()) {
+                    SectionHeader(title = "Recent delivery routes")
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        routeEvents.forEach { ev ->
+                            Text(
+                                text = "• ${ev.summary}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
                 Spacer(modifier = Modifier.height(ConstellationSpacing.Lg))
             }

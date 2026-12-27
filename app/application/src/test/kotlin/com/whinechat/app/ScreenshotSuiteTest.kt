@@ -74,7 +74,7 @@ class ScreenshotSuiteTest {
     private val sampleNetwork = NetworkSnapshot(
         plainStatusSentence = "Online through 3 public bridges and active nearby.",
         isOnline = true,
-        meshMode = MeshMode.DEFAULT,
+        meshMode = MeshMode.MESH_PLUS,
         nodeTier = NodeTier.HELPER,
         reachability = ReachabilityClass.PUBLIC_IPV4,
         nearbyPeers = 2,
@@ -85,7 +85,7 @@ class ScreenshotSuiteTest {
         peersHelped = 4,
         helperBytesToday = 340_000L,
         meshBatteryEstimatePct = 0.6f,
-        coreInfo = "Rust core 0.8.0 · HW AES-256-GCM",
+        coreInfo = "Rust core 0.9.0 · HW AES-256-GCM",
         unifiedPushStatus = "Registered",
         outboxPendingCount = 0,
         bundlePoolCount = 3,

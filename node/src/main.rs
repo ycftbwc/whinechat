@@ -86,7 +86,7 @@ impl Default for NodeConfig {
             listen_port: 4001,
             enable_upnp: true,
             auto_update: false,
-            max_daily_relay_mb: 512,
+            max_daily_relay_mb: 1024,
             max_mailbox_mb: 128,
             max_active_circuits: 32,
             publish_as_public_bridge: false,

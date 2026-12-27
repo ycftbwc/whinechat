@@ -283,6 +283,7 @@ fun WhineChatRoot(
                             messages = messages,
                             inviteLinkForThread = viewModel.buildInviteForThread(thread),
                             onRotateGroupKey = { viewModel.rotateGroupKey(thread) },
+                            recentEvents = snapshot.recentEvents,
                             onSend = { body -> viewModel.sendMessage(thread.id, body) },
                             onBack = { openThreadId = null },
                             modifier = mod,

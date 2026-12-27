@@ -91,6 +91,7 @@ interface WhineChatEngine {
     suspend fun setMaxCensorshipResistance(enabled: Boolean)
     suspend fun setDailyDataCapMb(megabytes: Int)
     suspend fun setGhostMode(enabled: Boolean, passiveForward: Boolean)
+    suspend fun setBlockedPeerKeys(keys: Set<String>) = Unit
     suspend fun setForcedTransport(mode: ForcedTransportMode) = Unit
     suspend fun triggerImmediateOutboxRetry(): Int = 0
     suspend fun syncNodeMailboxes(): Int = 0
@@ -117,7 +118,7 @@ class LocalOfflineEngine : WhineChatEngine {
         NetworkSnapshot(
             plainStatusSentence = "Working offline on your device. Ready for nearby peers or internet.",
             isOnline = false,
-            meshMode = MeshMode.DEFAULT,
+            meshMode = MeshMode.MESH_PLUS,
             nodeTier = NodeTier.HELPER,
             reachability = ReachabilityClass.UNKNOWN,
             transports = listOf(
