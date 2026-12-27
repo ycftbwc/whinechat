@@ -468,4 +468,72 @@ mod tests {
         assert_eq!(status["peer_id"], peer_id);
         libp2p_stop();
     }
+
+    #[tokio::test]
+    async fn two_libp2p_swarms_deliver_gossipsub_message_on_localhost() {
+        let mut a = build_overlay_swarm(&OverlayConfig::default())
+            .await
+            .expect("swarm A");
+        let mut b = build_overlay_swarm(&OverlayConfig::default())
+            .await
+            .expect("swarm B");
+        let topic = IdentTopic::new(DEFAULT_MESH_TOPIC);
+        a.behaviour_mut().gossipsub.subscribe(&topic).expect("sub A");
+        b.behaviour_mut().gossipsub.subscribe(&topic).expect("sub B");
+
+        a.listen_on("/ip4/127.0.0.1/tcp/0".parse::<Multiaddr>().unwrap())
+            .expect("listen A");
+        b.listen_on("/ip4/127.0.0.1/tcp/0".parse::<Multiaddr>().unwrap())
+            .expect("listen B");
+
+        let mut a_addr: Option<Multiaddr> = None;
+        let mut dialed = false;
+        let mut b_subscribed = false;
+        let mut delivered = false;
+        let mut pub_tick = tokio::time::interval(Duration::from_millis(300));
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+
+        while tokio::time::Instant::now() < deadline && !delivered {
+            tokio::select! {
+                ev_a = a.select_next_some() => {
+                    match ev_a {
+                        SwarmEvent::NewListenAddr { address, .. } if a_addr.is_none() => {
+                            a_addr = Some(address);
+                        }
+                        SwarmEvent::Behaviour(WhineChatBehaviourEvent::Gossipsub(
+                            libp2p::gossipsub::Event::Subscribed { .. }
+                        )) => {
+                            b_subscribed = true;
+                        }
+                        _ => {}
+                    }
+                }
+                ev_b = b.select_next_some() => {
+                    if let SwarmEvent::Behaviour(WhineChatBehaviourEvent::Gossipsub(
+                        libp2p::gossipsub::Event::Message { message, .. }
+                    )) = ev_b
+                    {
+                        if message.data == b"whinechat-libp2p-e2e-ok" {
+                            delivered = true;
+                        }
+                    }
+                }
+                _ = pub_tick.tick() => {
+                    if !dialed {
+                        if let Some(addr) = a_addr.clone() {
+                            let _ = b.dial(addr);
+                            dialed = true;
+                        }
+                    }
+                    if b_subscribed {
+                        let _ = a.behaviour_mut().gossipsub.publish(
+                            topic.clone(),
+                            b"whinechat-libp2p-e2e-ok".to_vec(),
+                        );
+                    }
+                }
+            }
+        }
+        assert!(delivered, "libp2p Gossipsub message did not arrive between localhost swarms");
+    }
 }

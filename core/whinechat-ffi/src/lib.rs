@@ -1571,4 +1571,20 @@ mod tests {
         assert!(!pid.is_empty());
         libp2p_stop();
     }
+
+    #[test]
+    #[ignore]
+    fn emit_live_nostr_e2e_event() {
+        let seed = std::env::var("WC_E2E_SEED_HEX").unwrap_or_else(|_| "ab".repeat(32));
+        let topic = std::env::var("WC_E2E_TOPIC").unwrap_or_else(|_| "wc-ci-e2e-default".to_string());
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(1_700_000_000);
+        let tags = serde_json::json!([["d", format!("wc-ci-{topic}")], ["t", topic]]).to_string();
+        let content = serde_json::json!({"type": "sealed_v2", "id": topic, "probe": "ok"}).to_string();
+        let ev = sign_nostr_event_json(seed, ts, 30078, tags, content);
+        assert!(!ev.is_empty(), "Rust BIP-340 Schnorr signer returned empty event");
+        println!("NOSTR_E2E_EVENT:{ev}");
+    }
 }

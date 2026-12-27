@@ -95,6 +95,15 @@ jobs:
           cargo clippy --workspace --all-targets --all-features -- -D warnings
           python3 scripts/audit_wiring.py
           python3 scripts/check_licenses.py
+      - name: Verify live public carrier round-trip (Nostr Rust Schnorr + ntfy + MQTT TLS)
+        run: |
+          WC_E2E_TOPIC="wc-ci-$(date +%s)-$$"
+          export WC_E2E_TOPIC
+          export WC_E2E_SEED_HEX="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          WC_NOSTR_EVENT_JSON="$(cargo test -p whinechat-ffi emit_live_nostr_e2e_event -- --ignored --nocapture | sed -n 's/^NOSTR_E2E_EVENT://p' | head -n1)"
+          export WC_NOSTR_EVENT_JSON
+          test -n "$WC_NOSTR_EVENT_JSON"
+          python3 scripts/verify_live_carriers.py
       - name: Run hardware vs software crypto and erasure microbenchmarks
         if: needs.changes.outputs.bench == 'true'
         run: |

@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * On-device self-test invoked via `--ez run_self_test true` in emulator CI
- * and physical device verification. Executes 14 real end-to-end checks
+ * and physical device verification. Executes 16 real end-to-end checks
  * against `libwhinechat_ffi.so` and [RustBackedEngine].
  */
 object NativeCoreSelfTest {
@@ -215,6 +215,12 @@ object NativeCoreSelfTest {
         "14_simultaneous_glare_and_qr_group" to {
             verifyGlareAndQrGroup(context)
         },
+        "15_reed_solomon_2_dropped_1_duplicate_recovery" to {
+            verifyReedSolomonDelivery(context)
+        },
+        "16_chunked_lora_protobuf_to_bob" to {
+            verifyChunkedLoraDelivery(context)
+        },
     )
 
     private suspend fun buildEngineWithIdentity(context: Context, seedHex: String, name: String): Triple<RustBackedEngine, IdentityProfile, String> {
@@ -288,5 +294,45 @@ object NativeCoreSelfTest {
         val gm = alice.sendEncryptedMessage("grp-$gid", gid, true, gKey, aProf.publicKeyHex, "Alice", "group hello", 3L)
         bob.handleIncomingEnvelope(checkNotNull(alice.getOutboxEnvelopeForTest(gm.id)), "Internet bridge")
         check(bGrp.await()?.body == "group hello") { "Bob failed to decrypt QR group message" }
+    }
+
+    private suspend fun verifyReedSolomonDelivery(context: Context) = coroutineScope {
+        val (alice, aProf, _) = buildEngineWithIdentity(context, "a1".repeat(32), "Alice")
+        val (bob, bProf, _) = buildEngineWithIdentity(context, "a2".repeat(32), "Bob")
+        alice.registerPeerContact(bProf.publicKeyHex, bProf.x25519PublicKeyHex, "Bob", null, null)
+        val m = alice.sendEncryptedMessage("dm-b", bProf.publicKeyHex, false, null, aProf.publicKeyHex, "Alice", "rs-recovery-ok", 1L)
+        val env = checkNotNull(alice.getOutboxEnvelopeForTest(m.id))
+        val rawB64 = Base64.getEncoder().encodeToString(env.toByteArray(Charsets.UTF_8))
+        val rs = checkNotNull(NativeCryptoBridge.erasureEncodeBase64(rawB64, 3, 2))
+        val shards = json.parseToJsonElement(rs.shardsJson).jsonArray
+        check(shards.size == 5) { "Expected 5 RS shards" }
+        val bobGot = async { withTimeoutOrNull(3_000L) { bob.incomingMessages.first() } }
+        // Drop shards 1 and 3, duplicate shard 0.
+        listOf(0, 0, 2, 4).forEachIndexed { sendIdx, shardIdx ->
+            val shardVal = kotlinx.serialization.json.JsonPrimitive(shards[shardIdx].toString())
+            val shardEnv = """{"type":"rs_shard","id":"rs-${m.id}-$sendIdx","msg_id":"${m.id}",""" +
+                """"slen":${rs.shardLen},"olen":${rs.originalLen},"shard":$shardVal}"""
+            bob.handleIncomingEnvelope(shardEnv, "Encrypted dropbox")
+        }
+        check(bobGot.await()?.body == "rs-recovery-ok") { "Bob failed RS(3,2) reconstruction with duplicate shard" }
+    }
+
+    private suspend fun verifyChunkedLoraDelivery(context: Context) = coroutineScope {
+        val (alice, aProf, _) = buildEngineWithIdentity(context, "b1".repeat(32), "Alice")
+        val (bob, bProf, _) = buildEngineWithIdentity(context, "b2".repeat(32), "Bob")
+        alice.registerPeerContact(bProf.publicKeyHex, bProf.x25519PublicKeyHex, "Bob", null, null)
+        val longBody = "lora-protobuf-chunked-" + "Z".repeat(260)
+        val m = alice.sendEncryptedMessage("dm-b", bProf.publicKeyHex, false, null, aProf.publicKeyHex, "Alice", longBody, 1L)
+        val env = checkNotNull(alice.getOutboxEnvelopeForTest(m.id))
+        val chunks = EnvelopeChunker.chunk(env, m.id, 210)
+        check(chunks.size >= 3) { "Expected >= 3 LoRa chunks, got ${chunks.size}" }
+        val bobGot = async { withTimeoutOrNull(3_000L) { bob.incomingMessages.first() } }
+        chunks.reversed().forEach { raw ->
+            val frame = LoraMeshtasticAdapter.encodeMeshtasticStreamFrame(LoraMeshtasticAdapter.buildToRadioProtobuf(raw, 0, 3))
+            val proto = checkNotNull(LoraMeshtasticAdapter.decodeMeshtasticStreamFrame(frame))
+            val inner = checkNotNull(LoraMeshtasticAdapter.parseFromRadioPayload(proto))
+            bob.handleIncomingEnvelope(String(inner, Charsets.UTF_8), "LoRa radio")
+        }
+        check(bobGot.await()?.body == longBody) { "Bob failed chunked LoRa Protobuf reassembly" }
     }
 }

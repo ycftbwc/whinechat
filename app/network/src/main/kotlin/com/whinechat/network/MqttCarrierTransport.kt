@@ -78,11 +78,11 @@ object MqttCarrierTransport {
         }.toByteArray()
     }
 
-    fun encodePublish(topic: String, body: ByteArray): ByteArray {
+    fun encodePublish(topic: String, body: ByteArray, retain: Boolean = true): ByteArray {
         val tb = topic.toByteArray(Charsets.UTF_8)
         val remLen = 2 + tb.size + body.size
         return ByteArrayOutputStream().apply {
-            write(0x30) // PUBLISH QoS 0
+            write(if (retain) 0x31 else 0x30) // PUBLISH QoS 0 (+ RETAIN)
             writeVarInt(remLen)
             write((tb.size ushr 8) and 0xFF)
             write(tb.size and 0xFF)
@@ -112,6 +112,7 @@ object MqttCarrierTransport {
         instances: List<InstanceEntry>,
         topic: String,
         payloadJson: String,
+        messageId: String = "",
     ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
         val body = payloadJson.toByteArray(Charsets.UTF_8)
         if (body.size > MAX_PUBLISH_BYTES) return@withContext false to "Payload exceeds MQTT cap"
@@ -121,7 +122,9 @@ object MqttCarrierTransport {
         if (brokers.isEmpty()) return@withContext false to "No MQTT brokers enabled"
 
         val clientId = "wc-${(System.nanoTime() and 0xFFFFFF).toString(16)}"
-        val fullTopic = "whinechat/v1/$topic"
+        val suffix = messageId.filter { it.isLetterOrDigit() || it == '-' }.take(12)
+            .ifBlank { payloadJson.hashCode().toUInt().toString(16) }
+        val fullTopic = "whinechat/v1/$topic/$suffix"
         for (ep in brokers.take(2)) {
             val ok = runCatching {
                 openConnectedSocket(ep).use { s ->
@@ -133,7 +136,7 @@ object MqttCarrierTransport {
                     if (connAck == null || connAck[0] != 0x20.toByte() || connAck[3] != 0x00.toByte()) {
                         return@runCatching false
                     }
-                    out.write(encodePublish(fullTopic, body))
+                    out.write(encodePublish(fullTopic, body, retain = true))
                     out.write(encodePingReq())
                     out.flush()
                     true
@@ -154,7 +157,7 @@ object MqttCarrierTransport {
             .filter { it.enabled && it.kind == "mqtt" }
             .mapNotNull { parseEndpoint(it.address) }
             .firstOrNull() ?: return@withContext emptyList()
-        val collected = mutableListOf<String>()
+        val collected = LinkedHashSet<String>()
         runCatching {
             openConnectedSocket(ep, timeoutMs = 3_500).use { s ->
                 s.soTimeout = timeoutMs
@@ -165,15 +168,20 @@ object MqttCarrierTransport {
                 val connAck = readExact(inp, 4)
                 if (connAck == null || connAck[0] != 0x20.toByte() || connAck[3] != 0x00.toByte()) return@use
                 topics.take(6).forEachIndexed { idx, t ->
-                    out.write(encodeSubscribe(idx + 1, "whinechat/v1/$t"))
+                    out.write(encodeSubscribe(idx + 1, "whinechat/v1/$t/#"))
                 }
                 out.flush()
-                repeat(4) {
+                val deadline = System.currentTimeMillis() + timeoutMs
+                var framesRead = 0
+                while (System.currentTimeMillis() < deadline && framesRead < 32) {
                     val header = inp.read()
-                    if (header < 0) return@use
-                    val remLen = readVarInt(inp) ?: return@use
-                    val frame = readExact(inp, remLen) ?: return@use
-                    if ((header and 0xF0) == 0x30 && frame.size >= 2) {
+                    if (header < 0) break
+                    val remLen = readVarInt(inp) ?: break
+                    val frame = readExact(inp, remLen) ?: break
+                    framesRead += 1
+                    val pktType = header and 0xF0
+                    if (pktType == 0x90 || pktType == 0xD0) continue // Skip SUBACK / PINGRESP.
+                    if (pktType == 0x30 && frame.size >= 2) {
                         val tLen = ((frame[0].toInt() and 0xFF) shl 8) or (frame[1].toInt() and 0xFF)
                         val bodyStart = 2 + tLen
                         if (bodyStart < frame.size) {
@@ -184,7 +192,7 @@ object MqttCarrierTransport {
                 }
             }
         }
-        collected
+        collected.toList()
     }
 
     private fun readVarInt(inp: InputStream): Int? {

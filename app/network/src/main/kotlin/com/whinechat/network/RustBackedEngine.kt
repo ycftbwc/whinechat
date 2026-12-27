@@ -124,7 +124,8 @@ class RustBackedEngine(
     private val ratchetSessions = ConcurrentHashMap<String, String>()
     private val lastHelloSentMs = ConcurrentHashMap<String, Long>()
     private val outboxQueue = ConcurrentHashMap<String, QueuedOutboxItem>()
-    private val shardBuffer = ConcurrentHashMap<String, MutableList<String>>()
+    private val shardBuffer = ConcurrentHashMap<String, ConcurrentHashMap<Int, String>>()
+    private val chunkReassembler = EnvelopeChunker.Reassembler()
     private val seenMessageIds = ConcurrentHashMap.newKeySet<String>()
     private val bundlePool = MeshBundlePool(maxPoolBytes = 5L * 1024L * 1024L)
     private val liveEvents = ArrayDeque<LiveActivityEvent>(24)
@@ -1697,19 +1698,33 @@ class RustBackedEngine(
         if (rtcSent) copies += 1
         val lpSent = NativeCryptoBridge.libp2pPublish("whinechat/v1/mesh", envelope)
         if (lpSent) copies += 1
-        val rnsHex = envelope.toByteArray(Charsets.UTF_8).take(440).joinToString("") { "%02x".format(it) }
-        val rnsSent = NativeCryptoBridge.reticulumSendHex(dmTopic, rnsHex, "")
+        val rnsChunks = EnvelopeChunker.chunk(envelope, msgId, 420)
+        val rnsSent = rnsChunks.isNotEmpty() && rnsChunks.all { chunkBytes ->
+            val chunkHex = chunkBytes.joinToString("") { "%02x".format(it) }
+            NativeCryptoBridge.reticulumSendHex(dmTopic, chunkHex, "")
+        }
         if (rnsSent) copies += 1
-        val loraSent = LoraMeshtasticAdapter.sendViaUsbSerial(
-            context,
-            envelope.toByteArray(Charsets.UTF_8),
-        )
+        val loraSent = if (LoraMeshtasticAdapter.detectUsbRadio(context).hasPermission) {
+            val loraChunks = EnvelopeChunker.chunk(envelope, msgId, 210)
+            loraChunks.isNotEmpty() && loraChunks.all { chunkBytes ->
+                LoraMeshtasticAdapter.sendViaUsbSerial(context, chunkBytes)
+            }
+        } else {
+            false
+        }
         if (loraSent) {
             copies += 1
             updateTransport("lora", true, 0, "Sent via USB LoRa")
         }
 
-        bundlePool.addBundle(msgId, dmTopic, envelope.toByteArray(Charsets.UTF_8), hopLimit = 3)
+        val bleChunks = EnvelopeChunker.chunk(envelope, msgId, 480)
+        if (bleChunks.isNotEmpty()) {
+            bleChunks.forEachIndexed { idx, chunkBytes ->
+                bundlePool.addBundle("$msgId-b$idx", dmTopic, chunkBytes, hopLimit = 3)
+            }
+        } else {
+            bundlePool.addBundle(msgId, dmTopic, envelope.toByteArray(Charsets.UTF_8), hopLimit = 3)
+        }
 
         var relaySent = false
         var ntfySent = false
@@ -1740,7 +1755,7 @@ class RustBackedEngine(
                 if (ok) copies += 1
             }
             if (!relaySent && !ntfySent && forcedTransport == ForcedTransportMode.AUTO) {
-                val (ok, broker) = MqttCarrierTransport.publishOnce(activeInstances, dmTopic, envelope)
+                val (ok, broker) = MqttCarrierTransport.publishOnce(activeInstances, dmTopic, envelope, msgId)
                 mqttSent = ok
                 updateTransport("mqtt", ok, 0, if (ok) "Active ($broker)" else broker)
                 if (ok) copies += 1
@@ -1763,9 +1778,14 @@ class RustBackedEngine(
                 }
             }
             if (!relaySent && !ntfySent && !mqttSent && !nodeSent && _snapshot.value.escalationStage >= 5) {
-                val pointer = "$msgId:${dmTopic.take(12)}".toByteArray(Charsets.UTF_8)
-                val dnsOk = DnsTxtTunnelTransport.sendSmallPointer(pointer, "wc.invalid")
-                updateTransport("dns_txt", dnsOk, 0, if (dnsOk) "Emergency pointer sent" else "Resolver unreachable")
+                val dnsDomain = activeInstances.firstOrNull { it.enabled && it.kind == "dns_txt" }?.address?.trim().orEmpty()
+                if (dnsDomain.isNotBlank()) {
+                    val pointer = "$msgId:${dmTopic.take(12)}".toByteArray(Charsets.UTF_8)
+                    val dnsOk = DnsTxtTunnelTransport.sendSmallPointer(pointer, dnsDomain)
+                    updateTransport("dns_txt", dnsOk, 0, if (dnsOk) "Emergency pointer sent" else "Resolver unreachable")
+                } else {
+                    updateTransport("dns_txt", false, 0, "Needs configured DNS domain")
+                }
             }
             if (rsBundle != null && rsBundle.shardsJson != "[]") {
                 runCatching {
@@ -2195,6 +2215,13 @@ class RustBackedEngine(
             return
         }
 
+        if (type == "chunk") {
+            chunkReassembler.acceptChunk(obj)?.let { full ->
+                handleIncomingEnvelope(full, "$transportLabel (chunked)")
+            }
+            return
+        }
+
         if (type == "webrtc_offer") {
             val from = obj["from"]?.jsonPrimitive?.content.orEmpty()
             val sdp = obj["sdp"]?.jsonPrimitive?.content.orEmpty()
@@ -2316,10 +2343,12 @@ class RustBackedEngine(
             val sLen = obj["slen"]?.jsonPrimitive?.intOrNull ?: return
             val oLen = obj["olen"]?.jsonPrimitive?.intOrNull ?: return
             val shardStr = obj["shard"]?.jsonPrimitive?.content ?: return
-            val list = shardBuffer.getOrPut(origId) { java.util.Collections.synchronizedList(mutableListOf()) }
-            list.add(shardStr)
-            if (list.size >= 3) {
-                val restoredB64 = NativeCryptoBridge.erasureDecodeBase64(3, 2, sLen, oLen, "[${list.joinToString(",")}]")
+            val shardObj = runCatching { json.parseToJsonElement(shardStr).jsonObject }.getOrNull() ?: return
+            val shardIdx = shardObj["idx"]?.jsonPrimitive?.intOrNull ?: return
+            val map = shardBuffer.getOrPut(origId) { ConcurrentHashMap() }
+            map.putIfAbsent(shardIdx, shardStr)
+            if (map.size >= 3) {
+                val restoredB64 = NativeCryptoBridge.erasureDecodeBase64(3, 2, sLen, oLen, "[${map.values.joinToString(",")}]")
                 if (restoredB64.isNotBlank()) {
                     shardBuffer.remove(origId)
                     runCatching {
