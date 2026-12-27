@@ -121,13 +121,14 @@ fun DiscoverScreen(
         filterPeersForMode(activePeers, search, mode)
     }
 
-    val trendingTags = remember(activePeers, myTags) {
+    val trendingTags: List<Pair<String, Int>> = remember(activePeers, myTags) {
         val fromPeers = activePeers.flatMap { it.tags }
             .groupingBy { it }
             .eachCount()
             .entries
             .sortedByDescending { it.value }
             .take(8)
+            .map { it.key to it.value }
         if (fromPeers.isNotEmpty()) fromPeers else myTags.map { it.displayName to 1 }.take(8)
     }
 
