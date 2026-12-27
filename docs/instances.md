@@ -1,6 +1,6 @@
 # Public Infrastructure & Instance Lists
 
-> Last live-verified in CI: **2026-12-26T13:38:41Z** (unsigned pending release signing key).
+> Last live-verified in CI: **2026-12-27T10:52:58Z** (unsigned pending release signing key).
 
 ## Live Pool Summary
 
@@ -8,7 +8,7 @@
 |---|---|---|
 | BitTorrent Mainline DHT | 6 | Official canonical routers (DNS verified) |
 | STUN (non-Google-first) | 30 | `pradt2/always-online-stun` (UDP Binding probed) |
-| BitTorrent Trackers | 20 | `ngosang/trackerslist` |
+| BitTorrent Trackers (UDP 20 / HTTPS 10 / HTTP 5 / WSS 3) | 38 | `ngosang/trackerslist` (live-probed UDP/HTTPS/HTTP/WSS) |
 | Nostr Relays (WSS) | 30 | `nostr-relays.com` (TLS 443 probed) |
 | libp2p / IPFS Bootstrap | 5 | `ipfs/kubo` `fallbacks.go` |
 | Yggdrasil Public Peers | 25 | `yggdrasil-network/public-peers` (TCP probed) |

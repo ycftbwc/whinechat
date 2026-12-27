@@ -1,12 +1,18 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-26T13:38:41Z",
+  "generated_at": "2026-12-27T10:52:58Z",
   "release_signer_pubkey_hex": "",
   "signature_hex": "",
   "counts": {
     "mainline_dht": 6,
     "stun": 30,
-    "bt_tracker": 20,
+    "bt_tracker": 38,
+    "bt_tracker_schemes": {
+      "udp": 20,
+      "https": 10,
+      "http": 5,
+      "wss": 3
+    },
     "nostr": 30,
     "libp2p": 5,
     "yggdrasil": 25,
@@ -59,108 +65,87 @@
       "country": "GLOBAL"
     },
     {
-      "id": "stun:stun.syrex.co.za",
+      "id": "stun:stun.voztele.com",
       "kind": "stun",
-      "address": "stun.syrex.co.za:3478",
-      "operator": "stun.syrex.co.za",
+      "address": "stun.voztele.com:3478",
+      "operator": "stun.voztele.com",
       "country": "GLOBAL"
     },
     {
-      "id": "stun:stun.kanojo.de",
+      "id": "stun:stun.alpirsbacher.de",
       "kind": "stun",
-      "address": "stun.kanojo.de:3478",
-      "operator": "stun.kanojo.de",
+      "address": "stun.alpirsbacher.de:3478",
+      "operator": "stun.alpirsbacher.de",
       "country": "GLOBAL"
     },
     {
-      "id": "stun:stun.stratusvideo.com",
+      "id": "stun:stun.meetwife.com",
       "kind": "stun",
-      "address": "stun.stratusvideo.com:3478",
-      "operator": "stun.stratusvideo.com",
+      "address": "stun.meetwife.com:3478",
+      "operator": "stun.meetwife.com",
       "country": "GLOBAL"
     },
     {
-      "id": "stun:stun.netgsm.com.tr",
+      "id": "stun:stun.voip.eutelia.it",
       "kind": "stun",
-      "address": "stun.netgsm.com.tr:3478",
-      "operator": "stun.netgsm.com.tr",
+      "address": "stun.voip.eutelia.it:3478",
+      "operator": "stun.voip.eutelia.it",
       "country": "GLOBAL"
     },
     {
-      "id": "stun:stun.annatel.net",
+      "id": "stun:stun.ippi.com",
       "kind": "stun",
-      "address": "stun.annatel.net:3478",
-      "operator": "stun.annatel.net",
+      "address": "stun.ippi.com:3478",
+      "operator": "stun.ippi.com",
       "country": "GLOBAL"
     },
     {
-      "id": "stun:stun.openvoip.it",
+      "id": "stun:stun.zadarma.com",
       "kind": "stun",
-      "address": "stun.openvoip.it:3478",
-      "operator": "stun.openvoip.it",
+      "address": "stun.zadarma.com:3478",
+      "operator": "stun.zadarma.com",
       "country": "GLOBAL"
     },
     {
-      "id": "stun:stun.voipcheap.com",
+      "id": "stun:stun.voipxs.nl",
       "kind": "stun",
-      "address": "stun.voipcheap.com:3478",
-      "operator": "stun.voipcheap.com",
+      "address": "stun.voipxs.nl:3478",
+      "operator": "stun.voipxs.nl",
       "country": "GLOBAL"
     },
     {
-      "id": "stun:stun.liveo.fr",
+      "id": "stun:stun.actionvoip.com",
       "kind": "stun",
-      "address": "stun.liveo.fr:3478",
-      "operator": "stun.liveo.fr",
+      "address": "stun.actionvoip.com:3478",
+      "operator": "stun.actionvoip.com",
       "country": "GLOBAL"
     },
     {
-      "id": "stun:stun.sky.od.ua",
+      "id": "stun:stun.olimontel.it",
       "kind": "stun",
-      "address": "stun.sky.od.ua:3478",
-      "operator": "stun.sky.od.ua",
+      "address": "stun.olimontel.it:3478",
+      "operator": "stun.olimontel.it",
       "country": "GLOBAL"
     },
     {
-      "id": "stun:stun.bridesbay.com",
+      "id": "stun:stun.voipwise.com",
       "kind": "stun",
-      "address": "stun.bridesbay.com:3478",
-      "operator": "stun.bridesbay.com",
+      "address": "stun.voipwise.com:3478",
+      "operator": "stun.voipwise.com",
       "country": "GLOBAL"
     },
     {
-      "id": "stun:stun.voipinfocenter.com",
+      "id": "stun:stun.cellmail.com",
       "kind": "stun",
-      "address": "stun.voipinfocenter.com:3478",
-      "operator": "stun.voipinfocenter.com",
+      "address": "stun.cellmail.com:3478",
+      "operator": "stun.cellmail.com",
       "country": "GLOBAL"
     },
     {
-      "id": "stun:stun.waterpolopalermo.it",
+      "id": "stun:stun.telnyx.com",
       "kind": "stun",
-      "address": "stun.waterpolopalermo.it:3478",
-      "operator": "stun.waterpolopalermo.it",
-      "country": "GLOBAL"
-    },
-    {
-      "id": "stun:stun.ipfire.org",
-      "kind": "stun",
-      "address": "stun.ipfire.org:3478",
-      "operator": "stun.ipfire.org",
-      "country": "GLOBAL"
-    },
-    {
-      "id": "stun:stun.telviva.com",
-      "kind": "stun",
-      "address": "stun.telviva.com:3478",
-      "operator": "stun.telviva.com",
-      "country": "GLOBAL"
-    },
-    {
-      "id": "stun:stun.voys.nl",
-      "kind": "stun",
-      "address": "stun.voys.nl:3478",
-      "operator": "stun.voys.nl",
+      "address": "stun.telnyx.com:3478",
+      "operator": "stun.telnyx.com",
       "country": "GLOBAL"
     },
     {
@@ -171,66 +156,24 @@
       "country": "GLOBAL"
     },
     {
-      "id": "stun:stun.radiojar.com",
+      "id": "stun:stun.solcon.nl",
       "kind": "stun",
-      "address": "stun.radiojar.com:3478",
-      "operator": "stun.radiojar.com",
+      "address": "stun.solcon.nl:3478",
+      "operator": "stun.solcon.nl",
       "country": "GLOBAL"
     },
     {
-      "id": "stun:stun.netappel.com",
+      "id": "stun:stun.rynga.com",
       "kind": "stun",
-      "address": "stun.netappel.com:3478",
-      "operator": "stun.netappel.com",
+      "address": "stun.rynga.com:3478",
+      "operator": "stun.rynga.com",
       "country": "GLOBAL"
     },
     {
-      "id": "stun:stun.cope.es",
+      "id": "stun:stun.kotter.net",
       "kind": "stun",
-      "address": "stun.cope.es:3478",
-      "operator": "stun.cope.es",
-      "country": "GLOBAL"
-    },
-    {
-      "id": "stun:stun.voipgain.com",
-      "kind": "stun",
-      "address": "stun.voipgain.com:3478",
-      "operator": "stun.voipgain.com",
-      "country": "GLOBAL"
-    },
-    {
-      "id": "stun:stun.wemag.com",
-      "kind": "stun",
-      "address": "stun.wemag.com:3478",
-      "operator": "stun.wemag.com",
-      "country": "GLOBAL"
-    },
-    {
-      "id": "stun:stun.teliax.com",
-      "kind": "stun",
-      "address": "stun.teliax.com:3478",
-      "operator": "stun.teliax.com",
-      "country": "GLOBAL"
-    },
-    {
-      "id": "stun:stun.mixvoip.com",
-      "kind": "stun",
-      "address": "stun.mixvoip.com:3478",
-      "operator": "stun.mixvoip.com",
-      "country": "GLOBAL"
-    },
-    {
-      "id": "stun:stun.crimeastar.net",
-      "kind": "stun",
-      "address": "stun.crimeastar.net:3478",
-      "operator": "stun.crimeastar.net",
-      "country": "GLOBAL"
-    },
-    {
-      "id": "stun:stun.leonde.org",
-      "kind": "stun",
-      "address": "stun.leonde.org:3478",
-      "operator": "stun.leonde.org",
+      "address": "stun.kotter.net:3478",
+      "operator": "stun.kotter.net",
       "country": "GLOBAL"
     },
     {
@@ -241,171 +184,360 @@
       "country": "GLOBAL"
     },
     {
-      "id": "stun:stun.levigo.de",
+      "id": "stun:stun.annatel.net",
       "kind": "stun",
-      "address": "stun.levigo.de:3478",
-      "operator": "stun.levigo.de",
+      "address": "stun.annatel.net:3478",
+      "operator": "stun.annatel.net",
       "country": "GLOBAL"
     },
     {
-      "id": "stun:stun.peethultra.be",
+      "id": "stun:stun.crimeastar.net",
       "kind": "stun",
-      "address": "stun.peethultra.be:3478",
-      "operator": "stun.peethultra.be",
+      "address": "stun.crimeastar.net:3478",
+      "operator": "stun.crimeastar.net",
       "country": "GLOBAL"
     },
     {
-      "id": "stun:stun.smslisto.com",
+      "id": "stun:stun.voipbuster.com",
       "kind": "stun",
-      "address": "stun.smslisto.com:3478",
-      "operator": "stun.smslisto.com",
+      "address": "stun.voipbuster.com:3478",
+      "operator": "stun.voipbuster.com",
       "country": "GLOBAL"
     },
     {
-      "id": "stun:stun.nextcloud.com",
+      "id": "stun:stun.fmo.de",
       "kind": "stun",
-      "address": "stun.nextcloud.com:3478",
-      "operator": "stun.nextcloud.com",
+      "address": "stun.fmo.de:3478",
+      "operator": "stun.fmo.de",
       "country": "GLOBAL"
     },
     {
-      "id": "tracker:tracker.opentrackr.org:udp:/",
-      "kind": "bt_tracker",
-      "address": "udp://tracker.opentrackr.org:1337/announce",
-      "operator": "tracker.opentrackr.org",
+      "id": "stun:stun.stadtwerke-eutin.de",
+      "kind": "stun",
+      "address": "stun.stadtwerke-eutin.de:3478",
+      "operator": "stun.stadtwerke-eutin.de",
       "country": "GLOBAL"
     },
     {
-      "id": "tracker:open.stealth.si:udp:/",
+      "id": "stun:stun.siptrunk.com",
+      "kind": "stun",
+      "address": "stun.siptrunk.com:3478",
+      "operator": "stun.siptrunk.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.genymotion.com",
+      "kind": "stun",
+      "address": "stun.genymotion.com:3478",
+      "operator": "stun.genymotion.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.godatenow.com",
+      "kind": "stun",
+      "address": "stun.godatenow.com:3478",
+      "operator": "stun.godatenow.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.gntel.nl",
+      "kind": "stun",
+      "address": "stun.gntel.nl:3478",
+      "operator": "stun.gntel.nl",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.voicetech.se",
+      "kind": "stun",
+      "address": "stun.voicetech.se:3478",
+      "operator": "stun.voicetech.se",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.m-online.net",
+      "kind": "stun",
+      "address": "stun.m-online.net:3478",
+      "operator": "stun.m-online.net",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.voippro.com",
+      "kind": "stun",
+      "address": "stun.voippro.com:3478",
+      "operator": "stun.voippro.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "stun:stun.easyvoip.com",
+      "kind": "stun",
+      "address": "stun.easyvoip.com:3478",
+      "operator": "stun.easyvoip.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:open.stealth.si:udp",
       "kind": "bt_tracker",
       "address": "udp://open.stealth.si:80/announce",
       "operator": "open.stealth.si",
       "country": "GLOBAL"
     },
     {
-      "id": "tracker:open.demonii.com:udp:/",
-      "kind": "bt_tracker",
-      "address": "udp://open.demonii.com:1337/announce",
-      "operator": "open.demonii.com",
-      "country": "GLOBAL"
-    },
-    {
-      "id": "tracker:open.tracker.cl:udp:/",
-      "kind": "bt_tracker",
-      "address": "udp://open.tracker.cl:1337/announce",
-      "operator": "open.tracker.cl",
-      "country": "GLOBAL"
-    },
-    {
-      "id": "tracker:exodus.desync.com:udp:/",
-      "kind": "bt_tracker",
-      "address": "udp://exodus.desync.com:6969/announce",
-      "operator": "exodus.desync.com",
-      "country": "GLOBAL"
-    },
-    {
-      "id": "tracker:tracker.qu.ax:udp:/",
-      "kind": "bt_tracker",
-      "address": "udp://tracker.qu.ax:6969/announce",
-      "operator": "tracker.qu.ax",
-      "country": "GLOBAL"
-    },
-    {
-      "id": "tracker:tracker.torrent.eu.org:udp:/",
+      "id": "tracker:tracker.torrent.eu.org:udp",
       "kind": "bt_tracker",
       "address": "udp://tracker.torrent.eu.org:451/announce",
       "operator": "tracker.torrent.eu.org",
       "country": "GLOBAL"
     },
     {
-      "id": "tracker:tracker.theoks.net:udp:/",
+      "id": "tracker:open.demonii.com:udp",
+      "kind": "bt_tracker",
+      "address": "udp://open.demonii.com:1337/announce",
+      "operator": "open.demonii.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:open.tracker.cl:udp",
+      "kind": "bt_tracker",
+      "address": "udp://open.tracker.cl:1337/announce",
+      "operator": "open.tracker.cl",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.qu.ax:udp",
+      "kind": "bt_tracker",
+      "address": "udp://tracker.qu.ax:6969/announce",
+      "operator": "tracker.qu.ax",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.theoks.net:udp",
       "kind": "bt_tracker",
       "address": "udp://tracker.theoks.net:6969/announce",
       "operator": "tracker.theoks.net",
       "country": "GLOBAL"
     },
     {
-      "id": "tracker:tracker-udp.gbitt.info:udp:/",
+      "id": "tracker:tracker-udp.gbitt.info:udp",
       "kind": "bt_tracker",
       "address": "udp://tracker-udp.gbitt.info:80/announce",
       "operator": "tracker-udp.gbitt.info",
       "country": "GLOBAL"
     },
     {
-      "id": "tracker:tracker.corpscorp.online:udp:/",
-      "kind": "bt_tracker",
-      "address": "udp://tracker.corpscorp.online:80/announce",
-      "operator": "tracker.corpscorp.online",
-      "country": "GLOBAL"
-    },
-    {
-      "id": "tracker:tracker.startwork.cv:udp:/",
+      "id": "tracker:tracker.startwork.cv:udp",
       "kind": "bt_tracker",
       "address": "udp://tracker.startwork.cv:1337/announce",
       "operator": "tracker.startwork.cv",
       "country": "GLOBAL"
     },
     {
-      "id": "tracker:tracker.bittor.pw:udp:/",
+      "id": "tracker:tracker.bittor.pw:udp",
       "kind": "bt_tracker",
       "address": "udp://tracker.bittor.pw:1337/announce",
       "operator": "tracker.bittor.pw",
       "country": "GLOBAL"
     },
     {
-      "id": "tracker:tracker2.dler.org:udp:/",
+      "id": "tracker:tracker.corpscorp.online:udp",
+      "kind": "bt_tracker",
+      "address": "udp://tracker.corpscorp.online:80/announce",
+      "operator": "tracker.corpscorp.online",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker2.dler.org:udp",
       "kind": "bt_tracker",
       "address": "udp://tracker2.dler.org:80/announce",
       "operator": "tracker2.dler.org",
       "country": "GLOBAL"
     },
     {
-      "id": "tracker:tracker.dler.org:udp:/",
+      "id": "tracker:tracker.dler.org:udp",
       "kind": "bt_tracker",
       "address": "udp://tracker.dler.org:6969/announce",
       "operator": "tracker.dler.org",
       "country": "GLOBAL"
     },
     {
-      "id": "tracker:explodie.org:udp:/",
+      "id": "tracker:explodie.org:udp",
       "kind": "bt_tracker",
       "address": "udp://explodie.org:6969/announce",
       "operator": "explodie.org",
       "country": "GLOBAL"
     },
     {
-      "id": "tracker:tracker.dler.com:http:",
-      "kind": "bt_tracker",
-      "address": "http://tracker.dler.com:6969/announce",
-      "operator": "tracker.dler.com",
-      "country": "GLOBAL"
-    },
-    {
-      "id": "tracker:retracker01-msk-virt.corbina.net:udp:/",
-      "kind": "bt_tracker",
-      "address": "udp://retracker01-msk-virt.corbina.net:80/announce",
-      "operator": "retracker01-msk-virt.corbina.net",
-      "country": "GLOBAL"
-    },
-    {
-      "id": "tracker:tracker.t-rb.org:udp:/",
+      "id": "tracker:tracker.t-rb.org:udp",
       "kind": "bt_tracker",
       "address": "udp://tracker.t-rb.org:6969/announce",
       "operator": "tracker.t-rb.org",
       "country": "GLOBAL"
     },
     {
-      "id": "tracker:tracker.ixuexi.click:udp:/",
+      "id": "tracker:tracker.ixuexi.click:udp",
       "kind": "bt_tracker",
       "address": "udp://tracker.ixuexi.click:6969/announce",
       "operator": "tracker.ixuexi.click",
       "country": "GLOBAL"
     },
     {
-      "id": "tracker:tracker.edkj.club:udp:/",
+      "id": "tracker:tracker.edkj.club:udp",
       "kind": "bt_tracker",
       "address": "udp://tracker.edkj.club:6969/announce",
       "operator": "tracker.edkj.club",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.opentrackr.org:udp",
+      "kind": "bt_tracker",
+      "address": "udp://tracker.opentrackr.org:1337/announce",
+      "operator": "tracker.opentrackr.org",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.tryhackx.org:udp",
+      "kind": "bt_tracker",
+      "address": "udp://tracker.tryhackx.org:6969/announce",
+      "operator": "tracker.tryhackx.org",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.peerfect.org:udp",
+      "kind": "bt_tracker",
+      "address": "udp://tracker.peerfect.org:6969/announce",
+      "operator": "tracker.peerfect.org",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.opentrackr.com:udp",
+      "kind": "bt_tracker",
+      "address": "udp://tracker.opentrackr.com:6969/announce",
+      "operator": "tracker.opentrackr.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.aburaya.live:https",
+      "kind": "bt_tracker",
+      "address": "https://tracker.aburaya.live:443/announce",
+      "operator": "tracker.aburaya.live",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:track3r.site:https",
+      "kind": "bt_tracker",
+      "address": "https://track3r.site:443/announce",
+      "operator": "track3r.site",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:t1.hloli.org:https",
+      "kind": "bt_tracker",
+      "address": "https://t1.hloli.org:443/announce",
+      "operator": "t1.hloli.org",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.pmman.tech:https",
+      "kind": "bt_tracker",
+      "address": "https://tracker.pmman.tech:443/announce",
+      "operator": "tracker.pmman.tech",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:ht.therarbg.to:https",
+      "kind": "bt_tracker",
+      "address": "https://ht.therarbg.to:443/announce",
+      "operator": "ht.therarbg.to",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.nekomi.cn:https",
+      "kind": "bt_tracker",
+      "address": "https://tracker.nekomi.cn:443/announce",
+      "operator": "tracker.nekomi.cn",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:004430.xyz:https",
+      "kind": "bt_tracker",
+      "address": "https://004430.xyz:443/announce",
+      "operator": "004430.xyz",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.gcrenwp.top:https",
+      "kind": "bt_tracker",
+      "address": "https://tracker.gcrenwp.top:443/announce",
+      "operator": "tracker.gcrenwp.top",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.7471.top:https",
+      "kind": "bt_tracker",
+      "address": "https://tracker.7471.top:443/announce",
+      "operator": "tracker.7471.top",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.zhuqiy.com:https",
+      "kind": "bt_tracker",
+      "address": "https://tracker.zhuqiy.com:443/announce",
+      "operator": "tracker.zhuqiy.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.opentrackr.org:http",
+      "kind": "bt_tracker",
+      "address": "http://tracker.opentrackr.org:1337/announce",
+      "operator": "tracker.opentrackr.org",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:open.tracker.cl:http",
+      "kind": "bt_tracker",
+      "address": "http://open.tracker.cl:1337/announce",
+      "operator": "open.tracker.cl",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.qu.ax:http",
+      "kind": "bt_tracker",
+      "address": "http://tracker.qu.ax:6969/announce",
+      "operator": "tracker.qu.ax",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker2.dler.org:http",
+      "kind": "bt_tracker",
+      "address": "http://tracker2.dler.org:80/announce",
+      "operator": "tracker2.dler.org",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.dler.org:http",
+      "kind": "bt_tracker",
+      "address": "http://tracker.dler.org:6969/announce",
+      "operator": "tracker.dler.org",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.webtorrent.dev:wss",
+      "kind": "bt_tracker",
+      "address": "wss://tracker.webtorrent.dev:443",
+      "operator": "tracker.webtorrent.dev",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.openwebtorrent.com:wss",
+      "kind": "bt_tracker",
+      "address": "wss://tracker.openwebtorrent.com:443",
+      "operator": "tracker.openwebtorrent.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:open.ftorrent.com:wss",
+      "kind": "bt_tracker",
+      "address": "wss://open.ftorrent.com:443",
+      "operator": "open.ftorrent.com",
       "country": "GLOBAL"
     },
     {
@@ -413,6 +545,13 @@
       "kind": "nostr",
       "address": "wss://nos.lol",
       "operator": "nos.lol",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:relay.damus.io",
+      "kind": "nostr",
+      "address": "wss://relay.damus.io",
+      "operator": "relay.damus.io",
       "country": "GLOBAL"
     },
     {
@@ -479,6 +618,13 @@
       "country": "GLOBAL"
     },
     {
+      "id": "nostr:offchain.pub",
+      "kind": "nostr",
+      "address": "wss://offchain.pub",
+      "operator": "offchain.pub",
+      "country": "GLOBAL"
+    },
+    {
       "id": "nostr:relay.momostr.pink",
       "kind": "nostr",
       "address": "wss://relay.momostr.pink",
@@ -493,10 +639,10 @@
       "country": "GLOBAL"
     },
     {
-      "id": "nostr:sendit.nosflare.com",
+      "id": "nostr:yabu.me",
       "kind": "nostr",
-      "address": "wss://sendit.nosflare.com",
-      "operator": "sendit.nosflare.com",
+      "address": "wss://yabu.me",
+      "operator": "yabu.me",
       "country": "GLOBAL"
     },
     {
@@ -504,13 +650,6 @@
       "kind": "nostr",
       "address": "wss://puravida.nostr.land",
       "operator": "puravida.nostr.land",
-      "country": "GLOBAL"
-    },
-    {
-      "id": "nostr:yabu.me",
-      "kind": "nostr",
-      "address": "wss://yabu.me",
-      "operator": "yabu.me",
       "country": "GLOBAL"
     },
     {
@@ -542,13 +681,6 @@
       "country": "GLOBAL"
     },
     {
-      "id": "nostr:relay.orangepill.dev",
-      "kind": "nostr",
-      "address": "wss://relay.orangepill.dev",
-      "operator": "relay.orangepill.dev",
-      "country": "GLOBAL"
-    },
-    {
       "id": "nostr:relay.nostr.net",
       "kind": "nostr",
       "address": "wss://relay.nostr.net",
@@ -560,6 +692,13 @@
       "kind": "nostr",
       "address": "wss://pyramid.fiatjaf.com",
       "operator": "pyramid.fiatjaf.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:relay.orangepill.dev",
+      "kind": "nostr",
+      "address": "wss://relay.orangepill.dev",
+      "operator": "relay.orangepill.dev",
       "country": "GLOBAL"
     },
     {
@@ -609,13 +748,6 @@
       "kind": "nostr",
       "address": "wss://relay.fountain.fm",
       "operator": "relay.fountain.fm",
-      "country": "GLOBAL"
-    },
-    {
-      "id": "nostr:purplerelay.com",
-      "kind": "nostr",
-      "address": "wss://purplerelay.com",
-      "operator": "purplerelay.com",
       "country": "GLOBAL"
     },
     {
