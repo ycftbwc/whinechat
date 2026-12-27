@@ -68,7 +68,9 @@ object Bep5DhtClient {
     suspend fun probeAndQueryTopic(
         instances: List<InstanceEntry>,
         topicHex: String,
+        listenPort: Int = 4001,
         onDiscoveredRouter: (String) -> Unit = {},
+        onDiscoveredPeerEndpoint: (String, Int) -> Unit = { _, _ -> },
     ): DhtProbeResult = withContext(Dispatchers.IO) {
         val routers = instances
             .filter { it.enabled && it.kind == "mainline_dht" }
@@ -102,9 +104,14 @@ object Bep5DhtClient {
                         runCatching {
                             sock.receive(gResp)
                             val rawBytes = buf.copyOfRange(0, gResp.length)
-                            val rawStr = String(rawBytes, Charsets.ISO_8859_1)
-                            if ("6:values" in rawStr) peerCount += 1
+                            val peers = parseCompactValues(rawBytes)
+                            peerCount += peers.size
+                            peers.take(16).forEach { (h, p) -> onDiscoveredPeerEndpoint(h, p) }
                             parseCompactNodes(rawBytes).take(8).forEach(onDiscoveredRouter)
+                            parseToken(rawBytes)?.let { token ->
+                                val annPkt = encodeAnnouncePeer(ih, listenPort, token)
+                                runCatching { sock.send(DatagramPacket(annPkt, annPkt.size, addr, port)) }
+                            }
                         }
                     }
                 }
@@ -116,6 +123,49 @@ object Bep5DhtClient {
         } else {
             DhtProbeResult(false, 0, 0, "Unreachable")
         }
+    }
+
+    /** Parses BEP-5 compact `6:valuesl6:<ip4><port2>...e` entries into `(host, port)`. */
+    fun parseCompactValues(bencode: ByteArray): List<Pair<String, Int>> {
+        val marker = "6:valuesl".toByteArray(Charsets.ISO_8859_1)
+        val idx = indexOfSubarray(bencode, marker)
+        if (idx < 0) return emptyList()
+        var pos = idx + marker.size
+        val out = mutableListOf<Pair<String, Int>>()
+        while (pos < bencode.size && bencode[pos] != 'e'.code.toByte()) {
+            var len = 0
+            while (pos < bencode.size && bencode[pos] in '0'.code.toByte()..'9'.code.toByte()) {
+                len = len * 10 + (bencode[pos] - '0'.code.toByte())
+                pos += 1
+            }
+            if (pos >= bencode.size || bencode[pos] != ':'.code.toByte() || len <= 0) break
+            pos += 1
+            if (pos + len > bencode.size) break
+            if (len == 6) {
+                val ip = (0 until 4).joinToString(".") { (bencode[pos + it].toInt() and 0xFF).toString() }
+                val port = ((bencode[pos + 4].toInt() and 0xFF) shl 8) or (bencode[pos + 5].toInt() and 0xFF)
+                if (port in 1..65535 && !ip.startsWith("0.")) out += ip to port
+            }
+            pos += len
+        }
+        return out
+    }
+
+    /** Extracts BEP-5 `5:token<len>:<bytes>` from a `get_peers` response for `announce_peer`. */
+    fun parseToken(bencode: ByteArray): ByteArray? {
+        val marker = "5:token".toByteArray(Charsets.ISO_8859_1)
+        val idx = indexOfSubarray(bencode, marker)
+        if (idx < 0) return null
+        var pos = idx + marker.size
+        var len = 0
+        while (pos < bencode.size && bencode[pos] in '0'.code.toByte()..'9'.code.toByte()) {
+            len = len * 10 + (bencode[pos] - '0'.code.toByte())
+            pos += 1
+        }
+        if (pos >= bencode.size || bencode[pos] != ':'.code.toByte() || len <= 0 || len > 128) return null
+        pos += 1
+        if (pos + len > bencode.size) return null
+        return bencode.copyOfRange(pos, pos + len)
     }
 
     /** Parses BEP-5 compact `5:nodes<len>:<26*N bytes>` entries into `"ip:port"` strings. */

@@ -4,7 +4,7 @@
 //! AutoNAT, DCUtR hole punching, and mDNS local discovery.
 
 use libp2p::{
-    autonat, dcutr, gossipsub, identify, kad, mdns, noise, ping, relay,
+    autonat, dcutr, gossipsub, identify, kad, mdns, noise, ping, relay, rendezvous,
     swarm::NetworkBehaviour,
     tcp, yamux, PeerId, Swarm, SwarmBuilder,
 };
@@ -20,6 +20,7 @@ pub struct WhineChatBehaviour {
     pub autonat: autonat::Behaviour,
     pub dcutr: dcutr::Behaviour,
     pub mdns: mdns::tokio::Behaviour,
+    pub rendezvous: rendezvous::client::Behaviour,
 }
 
 #[derive(Debug, Clone)]
@@ -100,6 +101,7 @@ pub async fn build_overlay_swarm(cfg: &OverlayConfig) -> Result<Swarm<WhineChatB
                         autonat: autonat::Behaviour::new(peer_id, autonat::Config::default()),
                         dcutr: dcutr::Behaviour::new(peer_id),
                         mdns,
+                        rendezvous: rendezvous::client::Behaviour::new(key.clone()),
                     })
                 })
                 .map_err(|e| e.to_string())?

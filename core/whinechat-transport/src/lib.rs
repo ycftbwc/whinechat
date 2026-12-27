@@ -34,7 +34,8 @@ pub use carriers::{
 #[cfg(feature = "embedded-i2p")]
 pub use embedded_i2p::{i2p_start_embedded, i2p_status_json, i2p_stop_embedded};
 pub use embedded_libp2p::{
-    libp2p_kad_get, libp2p_kad_put, libp2p_poll_events, libp2p_publish, libp2p_start,
+    libp2p_kad_find_providers, libp2p_kad_get, libp2p_kad_provide, libp2p_kad_put,
+    libp2p_poll_events, libp2p_publish, libp2p_rendezvous_discover, libp2p_start,
     libp2p_status_json, libp2p_stop,
 };
 #[cfg(feature = "embedded-tor")]
@@ -49,7 +50,8 @@ pub use pex_lsd::{
 };
 pub use pool::{InstancePool, PublicInstance};
 pub use reticulum::{
-    decode_reticulum_packet, encode_reticulum_packet, hdlc_decode, hdlc_encode,
+    decode_reticulum_packet, decode_reticulum_packet_with_flags, encode_reticulum_announce,
+    encode_reticulum_packet, hdlc_decode, hdlc_encode, reticulum_announce,
     reticulum_destination_hash, reticulum_poll_json, reticulum_send, reticulum_start,
     reticulum_status_json, reticulum_stop,
 };

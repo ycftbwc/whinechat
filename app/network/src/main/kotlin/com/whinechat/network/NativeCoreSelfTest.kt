@@ -119,6 +119,9 @@ object NativeCoreSelfTest {
                 check(pid.isNotBlank()) { "libp2pStart returned blank peerId" }
                 val status = NativeCryptoBridge.libp2pStatusJson()
                 check(status.contains("\"running\":true")) { "libp2p not running: $status" }
+                check(NativeCryptoBridge.libp2pKadProvide("wc/tag/selftest")) { "libp2pKadProvide failed" }
+                check(NativeCryptoBridge.libp2pKadFindProviders("wc/tag/selftest")) { "libp2pKadFindProviders failed" }
+                check(NativeCryptoBridge.libp2pRendezvousDiscover("whinechat")) { "libp2pRendezvousDiscover failed" }
                 NativeCryptoBridge.libp2pStop()
             },
             "09_reticulum_lifecycle" to {
@@ -126,6 +129,7 @@ object NativeCoreSelfTest {
                 check(addr.isNotBlank()) { "reticulumStart blank" }
                 val status = NativeCryptoBridge.reticulumStatusJson()
                 check(status.contains("\"running\":true")) { "reticulum not running: $status" }
+                check(NativeCryptoBridge.reticulumAnnounce("aa".repeat(16), "4001:SelfTest")) { "reticulumAnnounce failed" }
                 NativeCryptoBridge.reticulumStop()
             },
             "10_webrtc_offer_answer" to {

@@ -1125,6 +1125,38 @@ object NativeCryptoBridge {
         }.getOrDefault(false)
     }
 
+    fun libp2pKadProvide(key: String): Boolean {
+        val cls = ffiClass ?: return false
+        return runCatching {
+            cls.getMethod("libp2pKadProvide", String::class.java)
+                .invoke(null, key) as? Boolean ?: false
+        }.getOrDefault(false)
+    }
+
+    fun libp2pKadFindProviders(key: String): Boolean {
+        val cls = ffiClass ?: return false
+        return runCatching {
+            cls.getMethod("libp2pKadFindProviders", String::class.java)
+                .invoke(null, key) as? Boolean ?: false
+        }.getOrDefault(false)
+    }
+
+    fun libp2pRendezvousDiscover(namespace: String): Boolean {
+        val cls = ffiClass ?: return false
+        return runCatching {
+            cls.getMethod("libp2pRendezvousDiscover", String::class.java)
+                .invoke(null, namespace) as? Boolean ?: false
+        }.getOrDefault(false)
+    }
+
+    fun reticulumAnnounce(destHex: String, appData: String): Boolean {
+        val cls = ffiClass ?: return false
+        return runCatching {
+            cls.getMethod("reticulumAnnounce", String::class.java, String::class.java)
+                .invoke(null, destHex, appData) as? Boolean ?: false
+        }.getOrDefault(false)
+    }
+
     fun webtransportSendDatagramBlocking(url: String, payload: String): String {
         val cls = ffiClass ?: return ""
         return runCatching {

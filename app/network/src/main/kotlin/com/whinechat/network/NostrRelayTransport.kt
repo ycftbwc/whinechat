@@ -200,13 +200,13 @@ class NostrRelayTransport(
             )
         }.toString()
         ws.send(req)
-        // Also listen for NIP-65 relay-list discovery events (kind 10002).
+        // Also listen for NIP-65 (kind 10002) and NIP-66 (kind 30166) relay discovery events.
         val nip65 = buildJsonArray {
             add("REQ")
             add("wc-nip65")
             add(
                 buildJsonObject {
-                    put("kinds", buildJsonArray { add(10002) })
+                    put("kinds", buildJsonArray { add(10002); add(30166) })
                     put("limit", 12)
                 },
             )
@@ -364,11 +364,12 @@ class NostrRelayTransport(
                     )
                 } else if (kind == 30079) {
                     onIncomingCipherEnvelope(content)
-                } else if (kind == 10002) {
+                } else if (kind == 10002 || kind == 30166) {
                     val tagsArr = ev["tags"]?.jsonArray.orEmpty()
                     tagsArr.forEach { tagEl ->
                         val row = runCatching { tagEl.jsonArray }.getOrNull() ?: return@forEach
-                        if (row.getOrNull(0)?.jsonPrimitive?.content == "r") {
+                        val tagName = row.getOrNull(0)?.jsonPrimitive?.content
+                        if (tagName == "r" || (kind == 30166 && tagName == "d")) {
                             val url = row.getOrNull(1)?.jsonPrimitive?.content?.trim().orEmpty()
                             if (url.startsWith("wss://") && url.length in 10..128) {
                                 onDiscoveredRelayUrl(url)

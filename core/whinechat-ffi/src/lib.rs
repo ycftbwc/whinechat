@@ -1289,6 +1289,26 @@ pub fn libp2p_kad_get(key: String) -> bool {
 }
 
 #[uniffi::export]
+pub fn libp2p_kad_provide(key: String) -> bool {
+    whinechat_transport::libp2p_kad_provide(&key)
+}
+
+#[uniffi::export]
+pub fn libp2p_kad_find_providers(key: String) -> bool {
+    whinechat_transport::libp2p_kad_find_providers(&key)
+}
+
+#[uniffi::export]
+pub fn libp2p_rendezvous_discover(namespace: String) -> bool {
+    whinechat_transport::libp2p_rendezvous_discover(&namespace)
+}
+
+#[uniffi::export]
+pub fn reticulum_announce(dest_hex: String, app_data: String) -> bool {
+    whinechat_transport::reticulum_announce(&dest_hex, &app_data)
+}
+
+#[uniffi::export]
 pub fn webtransport_send_datagram_blocking(url: String, payload: String) -> String {
     let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
         return String::new();

@@ -118,6 +118,41 @@ class V060AutomatedSuiteTest {
     }
 
     @Test
+    fun bep5ValuesAndTokenAndBtTrackerAnnounceParseCleanly() {
+        val peer1 = byteArrayOf(192.toByte(), 0, 2, 55, (4001 ushr 8).toByte(), (4001 and 0xFF).toByte())
+        val peer2 = byteArrayOf(198.toByte(), 51, 100, 9, (5005 ushr 8).toByte(), (5005 and 0xFF).toByte())
+        val dhtResp = ByteArrayOutputStream().apply {
+            write("d1:rd5:token4:abcd6:valuesl6:".toByteArray(Charsets.ISO_8859_1))
+            write(peer1)
+            write("6:".toByteArray(Charsets.ISO_8859_1))
+            write(peer2)
+            write("eee".toByteArray(Charsets.ISO_8859_1))
+        }.toByteArray()
+        assertEquals(listOf("192.0.2.55" to 4001, "198.51.100.9" to 5005), Bep5DhtClient.parseCompactValues(dhtResp))
+        assertEquals("abcd", String(Bep5DhtClient.parseToken(dhtResp)!!, Charsets.ISO_8859_1))
+
+        val annReq = BtTrackerRendezvous.encodeUdpAnnounceRequest(1234L, 99, ByteArray(20) { 0x11 }, 4001)
+        assertEquals(98, annReq.size)
+
+        val udpResp = ByteArrayOutputStream().apply {
+            write(byteArrayOf(0, 0, 0, 1)) // action=announce
+            write(byteArrayOf(0, 0, 0, 99)) // txId=99
+            write(ByteArray(12)) // interval, leechers, seeders
+            write(peer1)
+            write(peer2)
+        }.toByteArray()
+        assertEquals(listOf("192.0.2.55" to 4001, "198.51.100.9" to 5005), BtTrackerRendezvous.parseUdpAnnouncePeers(udpResp, 99))
+
+        val httpResp = ByteArrayOutputStream().apply {
+            write("d8:intervali600e5:peers12:".toByteArray(Charsets.ISO_8859_1))
+            write(peer1)
+            write(peer2)
+            write("e".toByteArray(Charsets.ISO_8859_1))
+        }.toByteArray()
+        assertEquals(listOf("192.0.2.55" to 4001, "198.51.100.9" to 5005), BtTrackerRendezvous.parseHttpCompactPeers(httpResp))
+    }
+
+    @Test
     fun rustBackedEngineRefusesBlankEnvelopeWhenKeyMissing() = runTest {
         // Without a real Context, RustBackedEngine delegates to LocalOfflineEngine,
         // while verifying the public send API never emits blank/broken state on missing DH key.

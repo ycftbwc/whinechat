@@ -493,14 +493,39 @@ class RustBackedEngine(
     private suspend fun probeSecondaryTransports() {
         val day = System.currentTimeMillis() / 1000L / 86_400L
         val rndTopic = NativeCryptoBridge.deriveRendezvousTopicHex(localPublicTags.firstOrNull() ?: "whinechat", null, day)
+        val listenPort = directTcp.listeningPort.takeIf { it > 0 } ?: 4001
+        val helloDiscovered: (String, Int) -> Unit = { h, p ->
+            val me = localProfile
+            if (me != null && (h != directTcp.localLanIp || p != listenPort)) {
+                scope.launch {
+                    directTcp.sendHello(
+                        host = h,
+                        port = p,
+                        ed25519Hex = me.publicKeyHex,
+                        x25519Hex = me.x25519PublicKeyHex,
+                        displayName = me.displayName,
+                        shortFingerprint = me.shortFingerprint,
+                        publicTags = localPublicTags,
+                        mlsKeyPackageB64 = localMlsKeyPackageB64,
+                    )
+                }
+            }
+        }
         val dht = Bep5DhtClient.probeAndQueryTopic(
             instances = activeInstances,
             topicHex = rndTopic,
+            listenPort = listenPort,
             onDiscoveredRouter = { routerAddr -> onDiscoveredInstance?.invoke("mainline_dht", routerAddr) },
+            onDiscoveredPeerEndpoint = helloDiscovered,
         )
         updateTransport("dht", dht.working, dht.latencyMs, dht.note)
 
-        val tr = BtTrackerRendezvous.probeTrackers(activeInstances, rndTopic)
+        val tr = BtTrackerRendezvous.probeTrackers(
+            instances = activeInstances,
+            infoHashHex = rndTopic,
+            listenPort = listenPort,
+            onDiscoveredPeerEndpoint = helloDiscovered,
+        )
         updateTransport("bt_tracker", tr.working, tr.latencyMs, tr.note)
 
         val ygg = YggdrasilPeerAdapter.probePeers(activeInstances)
@@ -531,12 +556,22 @@ class RustBackedEngine(
             val pid = NativeCryptoBridge.libp2pStart(0, false, bootJson)
             if (pid.isNotBlank()) {
                 updateTransport("libp2p", true, 0, "Active (${pid.take(10)}…)")
+                val day = System.currentTimeMillis() / 1000L / 86_400L
+                val tag = localPublicTags.firstOrNull() ?: "whinechat"
+                val rt = NativeCryptoBridge.deriveRendezvousTopicHex(tag, null, day).take(16)
+                NativeCryptoBridge.libp2pKadProvide("wc/tag/$rt")
+                NativeCryptoBridge.libp2pKadFindProviders("wc/tag/$rt")
+                NativeCryptoBridge.libp2pRendezvousDiscover("whinechat")
             } else {
                 updateTransport("libp2p", false, 0, if (NativeCryptoBridge.isNativeActive) "Standby" else "Needs native core")
             }
             val rnsAddr = NativeCryptoBridge.reticulumStart(4242, "[]")
             if (rnsAddr.isNotBlank()) {
                 updateTransport("reticulum", true, 0, "Listening ($rnsAddr)")
+                localProfile?.let { me ->
+                    val port = directTcp.listeningPort.takeIf { it > 0 } ?: 4001
+                    NativeCryptoBridge.reticulumAnnounce(me.publicKeyHex.take(32), "$port:${me.displayName}")
+                }
             } else {
                 updateTransport("reticulum", false, 0, if (NativeCryptoBridge.isNativeActive) "Standby" else "Needs native core")
             }
@@ -605,6 +640,25 @@ class RustBackedEngine(
                                         }
                                     }
 
+                                    "discovered_peer" -> {
+                                        val peerId = evObj["peer_id"]?.jsonPrimitive?.content.orEmpty()
+                                        val via = evObj["via"]?.jsonPrimitive?.content ?: "libp2p"
+                                        if (peerId.isNotBlank()) {
+                                            recordDiscoveredPeer(
+                                                PeerSummary(
+                                                    publicKeyHex = sha256Hex("lp:$peerId"),
+                                                    displayName = "Peer ${peerId.takeLast(6)}",
+                                                    shortFingerprint = peerId.takeLast(4).uppercase(),
+                                                    tags = emptyList(),
+                                                    coarseLocationLabel = "Peer mesh overlay ($via)",
+                                                    hopCount = 2,
+                                                    isNearbyRadio = false,
+                                                    lastSeenEpochSec = System.currentTimeMillis() / 1000L,
+                                                ),
+                                            )
+                                        }
+                                    }
+
                                     else -> handleIncomingEnvelope(msg, "Peer mesh overlay")
                                 }
                             }
@@ -645,7 +699,29 @@ class RustBackedEngine(
                             val pHex = el.jsonObject["payload_hex"]?.jsonPrimitive?.content.orEmpty()
                             val decoded = pHex.chunked(2).mapNotNull { it.toIntOrNull(16)?.toByte() }.toByteArray()
                             val text = String(decoded, Charsets.UTF_8)
-                            if (text.startsWith("{")) handleIncomingEnvelope(text, "Reticulum")
+                            if (text.startsWith("{")) {
+                                val rObj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+                                if (rObj?.get("type")?.jsonPrimitive?.content == "rns_announce") {
+                                    val fromIp = rObj["from_ip"]?.jsonPrimitive?.content.orEmpty()
+                                    val appData = rObj["app_data"]?.jsonPrimitive?.content.orEmpty()
+                                    val port = appData.substringBefore(':').toIntOrNull() ?: 4001
+                                    val me = localProfile
+                                    if (me != null && fromIp.isNotBlank() && (fromIp != directTcp.localLanIp || port != directTcp.listeningPort)) {
+                                        directTcp.sendHello(
+                                            host = fromIp,
+                                            port = port,
+                                            ed25519Hex = me.publicKeyHex,
+                                            x25519Hex = me.x25519PublicKeyHex,
+                                            displayName = me.displayName,
+                                            shortFingerprint = me.shortFingerprint,
+                                            publicTags = localPublicTags,
+                                            mlsKeyPackageB64 = localMlsKeyPackageB64,
+                                        )
+                                    }
+                                } else {
+                                    handleIncomingEnvelope(text, "Reticulum")
+                                }
+                            }
                         }
                     }
                     val torSt = json.parseToJsonElement(NativeCryptoBridge.torStatusJson()).jsonObject
@@ -673,6 +749,32 @@ class RustBackedEngine(
                         val rx = rnsSt["packets_rx"]?.jsonPrimitive?.intOrNull ?: 0
                         val tx = rnsSt["packets_tx"]?.jsonPrimitive?.intOrNull ?: 0
                         updateTransport("reticulum", true, 0, "Active · rx $rx / tx $tx")
+                    }
+                    if (LoraMeshtasticAdapter.detectUsbRadio(ctx).hasPermission) {
+                        val rxBytes = LoraMeshtasticAdapter.readViaUsbSerial(ctx, timeoutMs = 150)
+                        if (rxBytes != null && rxBytes.isNotEmpty()) {
+                            val text = String(rxBytes, Charsets.UTF_8).trim()
+                            when {
+                                text.startsWith("whinechat://") -> {
+                                    val parsed = InviteCodec.parse(text)
+                                    if (parsed is ParsedInvite.ContactCard) {
+                                        registerPeerContact(
+                                            parsed.ed25519Hex,
+                                            parsed.x25519Hex,
+                                            parsed.displayName,
+                                            parsed.lanHost,
+                                            parsed.lanPort,
+                                        )
+                                        updateTransport("lora", true, 0, "Discovered peer via USB LoRa")
+                                    }
+                                }
+
+                                text.startsWith("{") -> {
+                                    handleIncomingEnvelope(text, "LoRa radio")
+                                    updateTransport("lora", true, 0, "Active (USB LoRa RX)")
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -853,6 +955,25 @@ class RustBackedEngine(
             NativeCryptoBridge.deriveRendezvousTopicHex(tag, profile.location.geohashCell.ifBlank { null }, day).take(16)
         }
         nostrTransport.setTagRendezvousTopics(rndTopics)
+        rndTopics.take(2).forEach { rt ->
+            NativeCryptoBridge.libp2pKadProvide("wc/tag/$rt")
+            NativeCryptoBridge.libp2pKadFindProviders("wc/tag/$rt")
+        }
+        NativeCryptoBridge.libp2pRendezvousDiscover("whinechat")
+        val listenPort = directTcp.listeningPort.takeIf { it > 0 } ?: 4001
+        NativeCryptoBridge.reticulumAnnounce(profile.publicKeyHex.take(32), "$listenPort:${profile.displayName}")
+        context?.let { ctx ->
+            if (!ghostModeActive && LoraMeshtasticAdapter.detectUsbRadio(ctx).hasPermission) {
+                val card = InviteCodec.encodeContactCard(
+                    ed25519Hex = profile.publicKeyHex,
+                    x25519Hex = profile.x25519PublicKeyHex,
+                    displayName = profile.displayName,
+                    lanHost = directTcp.localLanIp.ifBlank { null },
+                    lanPort = directTcp.listeningPort.takeIf { it > 0 },
+                )
+                LoraMeshtasticAdapter.sendViaUsbSerial(ctx, card.toByteArray(Charsets.UTF_8))
+            }
+        }
         refreshMailboxSubscriptions()
 
         if (nostrTransport.connectedCount() > 0 && !ghostModeActive && forcedTransport != ForcedTransportMode.LOCAL_ONLY) {

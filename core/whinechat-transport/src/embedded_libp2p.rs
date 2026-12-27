@@ -21,6 +21,9 @@ enum SwarmCmd {
     Publish { topic: String, payload: String },
     KadPut { key: String, value: Vec<u8> },
     KadGet { key: String },
+    KadProvide { key: String },
+    KadFindProviders { key: String },
+    RendezvousDiscover { namespace: String },
     Stop,
 }
 
@@ -158,6 +161,36 @@ pub fn libp2p_start(
                         Some(SwarmCmd::KadGet { key }) => {
                             let _ = swarm.behaviour_mut().kad.get_record(libp2p::kad::RecordKey::new(&key));
                         }
+                        Some(SwarmCmd::KadProvide { key }) => {
+                            let _ = swarm.behaviour_mut().kad.start_providing(libp2p::kad::RecordKey::new(&key));
+                        }
+                        Some(SwarmCmd::KadFindProviders { key }) => {
+                            let _ = swarm.behaviour_mut().kad.get_providers(libp2p::kad::RecordKey::new(&key));
+                        }
+                        Some(SwarmCmd::RendezvousDiscover { namespace }) => {
+                            if let Ok(ns) = libp2p::rendezvous::Namespace::new(namespace) {
+                                let connected: Vec<libp2p::PeerId> = st_task
+                                    .lock()
+                                    .connected_peers
+                                    .iter()
+                                    .filter_map(|s| s.parse::<libp2p::PeerId>().ok())
+                                    .take(3)
+                                    .collect();
+                                for pid in connected {
+                                    swarm.behaviour_mut().rendezvous.discover(
+                                        Some(ns.clone()),
+                                        None,
+                                        Some(20),
+                                        pid,
+                                    );
+                                    let _ = swarm.behaviour_mut().rendezvous.register(
+                                        ns.clone(),
+                                        pid,
+                                        None,
+                                    );
+                                }
+                            }
+                        }
                         Some(SwarmCmd::Stop) | None => break,
                     }
                 }
@@ -212,6 +245,65 @@ pub fn libp2p_start(
                                             "type": "kad_record",
                                             "key": String::from_utf8_lossy(pr.record.key.as_ref()),
                                             "value": text,
+                                        })
+                                        .to_string(),
+                                    );
+                                }
+                            }
+                            WhineChatBehaviourEvent::Kad(libp2p::kad::Event::OutboundQueryProgressed {
+                                result: libp2p::kad::QueryResult::GetProviders(Ok(libp2p::kad::GetProvidersOk::FoundProviders { providers, .. })),
+                                ..
+                            }) => {
+                                let self_pid = *swarm.local_peer_id();
+                                for pid in providers {
+                                    if pid == self_pid {
+                                        continue;
+                                    }
+                                    let already = st_task.lock().connected_peers.contains(&pid.to_string());
+                                    if !already {
+                                        let _ = swarm.dial(pid);
+                                    }
+                                    push_event(
+                                        &st_task,
+                                        serde_json::json!({
+                                            "type": "discovered_peer",
+                                            "via": "libp2p_kad",
+                                            "peer_id": pid.to_string(),
+                                        })
+                                        .to_string(),
+                                    );
+                                }
+                            }
+                            WhineChatBehaviourEvent::Rendezvous(libp2p::rendezvous::client::Event::Discovered { registrations, .. }) => {
+                                let self_pid = *swarm.local_peer_id();
+                                for reg in registrations {
+                                    let rec = reg.record;
+                                    let pid = rec.peer_id();
+                                    if pid == self_pid {
+                                        continue;
+                                    }
+                                    for addr in rec.addresses() {
+                                        swarm.behaviour_mut().kad.add_address(&pid, addr.clone());
+                                        let _ = swarm.dial(addr.clone());
+                                        let ma_str = addr.to_string();
+                                        if ma_str.starts_with("/ip4/") || ma_str.starts_with("/ip6/") || ma_str.starts_with("/dns") {
+                                            push_event(
+                                                &st_task,
+                                                serde_json::json!({
+                                                    "type": "learned_instance",
+                                                    "kind": "libp2p",
+                                                    "address": format!("{ma_str}/p2p/{pid}"),
+                                                })
+                                                .to_string(),
+                                            );
+                                        }
+                                    }
+                                    push_event(
+                                        &st_task,
+                                        serde_json::json!({
+                                            "type": "discovered_peer",
+                                            "via": "libp2p_rendezvous",
+                                            "peer_id": pid.to_string(),
                                         })
                                         .to_string(),
                                     );
@@ -292,6 +384,46 @@ pub fn libp2p_kad_get(key: &str) -> bool {
         Some(sender) => sender
             .send(SwarmCmd::KadGet {
                 key: key.to_string(),
+            })
+            .is_ok(),
+        None => false,
+    }
+}
+
+pub fn libp2p_kad_provide(key: &str) -> bool {
+    let tx = state().lock().cmd_tx.clone();
+    match tx {
+        Some(sender) => sender
+            .send(SwarmCmd::KadProvide {
+                key: key.to_string(),
+            })
+            .is_ok(),
+        None => false,
+    }
+}
+
+pub fn libp2p_kad_find_providers(key: &str) -> bool {
+    let tx = state().lock().cmd_tx.clone();
+    match tx {
+        Some(sender) => sender
+            .send(SwarmCmd::KadFindProviders {
+                key: key.to_string(),
+            })
+            .is_ok(),
+        None => false,
+    }
+}
+
+pub fn libp2p_rendezvous_discover(namespace: &str) -> bool {
+    let clean = namespace.trim();
+    if clean.is_empty() {
+        return false;
+    }
+    let tx = state().lock().cmd_tx.clone();
+    match tx {
+        Some(sender) => sender
+            .send(SwarmCmd::RendezvousDiscover {
+                namespace: clean.to_string(),
             })
             .is_ok(),
         None => false,
