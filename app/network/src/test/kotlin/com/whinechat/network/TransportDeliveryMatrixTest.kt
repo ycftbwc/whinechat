@@ -197,7 +197,9 @@ class TransportDeliveryMatrixTest {
 
     @Test
     fun nostrRealWebSocketRelayRoundTripBetweenTwoClients() {
+        val relayLock = Any()
         val clients = CopyOnWriteArrayList<OutputStream>()
+        val storedEvents = mutableListOf<String>()
         val server = ServerSocket(0)
         val stop = java.util.concurrent.atomic.AtomicBoolean(false)
         val acceptThread = thread(isDaemon = true) {
@@ -216,7 +218,14 @@ class TransportDeliveryMatrixTest {
                                 .toByteArray(),
                         )
                         out.flush()
-                        clients.add(out)
+                        val backlog = synchronized(relayLock) {
+                            clients.add(out)
+                            storedEvents.toList()
+                        }
+                        backlog.forEach { ev ->
+                            val frame = encodeWsServerText(ev)
+                            runCatching { synchronized(out) { out.write(frame); out.flush() } }
+                        }
                         try {
                             while (true) {
                                 val text = readWsTextFrame(inp) ?: break
@@ -226,20 +235,28 @@ class TransportDeliveryMatrixTest {
                                     val evId = evObj["id"]?.jsonPrimitive?.content.orEmpty()
                                     val okFrame = encodeWsServerText("""["OK","$evId",true,""]""")
                                     synchronized(out) { out.write(okFrame); out.flush() }
-                                    val fwd = encodeWsServerText("""["EVENT","wc-inbox",$eventPart]""")
-                                    clients.forEach { c ->
-                                        runCatching { synchronized(c) { c.write(fwd); c.flush() } }
+                                    val fwd = """["EVENT","wc-inbox",$eventPart]"""
+                                    val targets = synchronized(relayLock) {
+                                        storedEvents.add(fwd)
+                                        clients.toList()
+                                    }
+                                    val fwdFrame = encodeWsServerText(fwd)
+                                    targets.forEach { c ->
+                                        runCatching { synchronized(c) { c.write(fwdFrame); c.flush() } }
                                     }
                                 }
                             }
                         } finally {
-                            clients.remove(out)
+                            synchronized(relayLock) {
+                                clients.remove(out)
+                            }
                         }
                     }
                 }
             }
         }
         val bGot = CopyOnWriteArrayList<String>()
+        val bOpenLatch = CountDownLatch(1)
         val gotLatch = CountDownLatch(1)
         val relayUrl = "ws://127.0.0.1:${server.localPort}"
         val clientA = okhttp3.OkHttpClient()
@@ -247,6 +264,10 @@ class TransportDeliveryMatrixTest {
         val wsB = clientB.newWebSocket(
             okhttp3.Request.Builder().url(relayUrl).build(),
             object : okhttp3.WebSocketListener() {
+                override fun onOpen(webSocket: okhttp3.WebSocket, response: okhttp3.Response) {
+                    bOpenLatch.countDown()
+                }
+
                 override fun onMessage(webSocket: okhttp3.WebSocket, text: String) {
                     if (text.contains("ws-e2e-ok")) {
                         bGot += text
@@ -255,20 +276,22 @@ class TransportDeliveryMatrixTest {
                 }
             },
         )
-        val wsA = clientA.newWebSocket(
-            okhttp3.Request.Builder().url(relayUrl).build(),
-            object : okhttp3.WebSocketListener() {
-                override fun onOpen(webSocket: okhttp3.WebSocket, response: okhttp3.Response) {
-                    val ev = """["EVENT",{"id":"ev-ws-1","kind":30078,"tags":[["d","wc-msg-1"],["t","dm-bob"]],"content":"{\"type\":\"sealed_v2\",\"id\":\"ws-e2e-ok\"}"}]"""
-                    webSocket.send(ev)
-                }
-            },
-        )
+        var wsA: okhttp3.WebSocket? = null
         try {
+            assertTrue("WebSocket peer B did not open", bOpenLatch.await(5, TimeUnit.SECONDS))
+            wsA = clientA.newWebSocket(
+                okhttp3.Request.Builder().url(relayUrl).build(),
+                object : okhttp3.WebSocketListener() {
+                    override fun onOpen(webSocket: okhttp3.WebSocket, response: okhttp3.Response) {
+                        val ev = """["EVENT",{"id":"ev-ws-1","kind":30078,"tags":[["d","wc-msg-1"],["t","dm-bob"]],"content":"{\"type\":\"sealed_v2\",\"id\":\"ws-e2e-ok\"}"}]"""
+                        webSocket.send(ev)
+                    }
+                },
+            )
             assertTrue("WebSocket relay did not deliver EVENT to peer B", gotLatch.await(5, TimeUnit.SECONDS))
             assertTrue(bGot.first().contains("ws-e2e-ok"))
         } finally {
-            wsA.close(1000, "done")
+            wsA?.close(1000, "done")
             wsB.close(1000, "done")
             stop.set(true)
             runCatching { server.close() }

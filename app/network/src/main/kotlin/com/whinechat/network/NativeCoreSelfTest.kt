@@ -324,8 +324,9 @@ object NativeCoreSelfTest {
         val longBody = "lora-protobuf-chunked-" + "Z".repeat(260)
         val m = alice.sendEncryptedMessage("dm-b", bProf.publicKeyHex, false, null, aProf.publicKeyHex, "Alice", longBody, 1L)
         val env = checkNotNull(alice.getOutboxEnvelopeForTest(m.id))
+        check(env.length <= 4096) { "sealed_v2 envelope (${env.length} B) exceeds 4096 B ntfy text limit" }
         val chunks = EnvelopeChunker.chunk(env, m.id, 210)
-        check(chunks.size >= 3) { "Expected >= 3 LoRa chunks, got ${chunks.size}" }
+        check(chunks.size >= 3) { "Expected >= 3 LoRa chunks, got ${chunks.size} (envLen=${env.length})" }
         val bobGot = async { withTimeoutOrNull(3_000L) { bob.incomingMessages.first() } }
         chunks.reversed().forEach { raw ->
             val frame = LoraMeshtasticAdapter.encodeMeshtasticStreamFrame(LoraMeshtasticAdapter.buildToRadioProtobuf(raw, 0, 3))

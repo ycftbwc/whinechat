@@ -143,4 +143,47 @@ mod tests {
         assert!(outbox.record_incoming_once([9u8; 32], 100).unwrap());
         assert!(!outbox.record_incoming_once([9u8; 32], 101).unwrap());
     }
+
+    #[test]
+    fn ratchet_message_json_is_compact_and_accepts_legacy_byte_arrays() {
+        let shared = [0x55u8; 32];
+        let bob_sk_bytes = [0x66u8; 32];
+        let bob_pub = PublicKey::from(&StaticSecret::from(bob_sk_bytes)).to_bytes();
+
+        let mut alice = DoubleRatchetSession::init_alice(shared, bob_pub).unwrap();
+        let mut bob_compact = DoubleRatchetSession::init_bob(shared, bob_sk_bytes);
+        let mut bob_legacy = DoubleRatchetSession::init_bob(shared, bob_sk_bytes);
+
+        let body = format!("lora-protobuf-chunked-{}", "Z".repeat(260));
+        let msg = alice.encrypt(body.as_bytes(), b"conv-compact").unwrap();
+
+        let compact_json = serde_json::to_string(&msg).unwrap();
+        assert!(
+            compact_json.len() < 950,
+            "expected compact RatchetMessage JSON < 950 B, got {}",
+            compact_json.len()
+        );
+        let decoded_compact: RatchetMessage = serde_json::from_str(&compact_json).unwrap();
+        assert_eq!(
+            bob_compact.decrypt(&decoded_compact, b"conv-compact").unwrap(),
+            body.as_bytes()
+        );
+
+        let legacy_json = serde_json::json!({
+            "header": {
+                "dh_pub": msg.header.dh_pub.to_vec(),
+                "prev_chain_len": msg.header.prev_chain_len,
+                "msg_num": msg.header.msg_num,
+            },
+            "nonce": msg.nonce.to_vec(),
+            "ciphertext": msg.ciphertext,
+        })
+        .to_string();
+        assert!(legacy_json.len() > compact_json.len());
+        let decoded_legacy: RatchetMessage = serde_json::from_str(&legacy_json).unwrap();
+        assert_eq!(
+            bob_legacy.decrypt(&decoded_legacy, b"conv-compact").unwrap(),
+            body.as_bytes()
+        );
+    }
 }

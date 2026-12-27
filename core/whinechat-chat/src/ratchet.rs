@@ -27,8 +27,87 @@ pub enum RatchetError {
     CodecFailed,
 }
 
+mod serde_b64_bytes {
+    use base64::engine::general_purpose::STANDARD as B64;
+    use base64::Engine as _;
+    use serde::{de, Deserializer, Serializer};
+    use std::fmt;
+
+    pub fn serialize<S>(bytes: &[u8], s: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        s.serialize_str(&B64.encode(bytes))
+    }
+
+    pub fn deserialize<'de, D>(d: D) -> Result<Vec<u8>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct BytesOrB64Visitor;
+
+        impl<'de> de::Visitor<'de> for BytesOrB64Visitor {
+            type Value = Vec<u8>;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a base64 string or byte array")
+            }
+
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                B64.decode(v.trim()).map_err(de::Error::custom)
+            }
+
+            fn visit_bytes<E>(self, v: &[u8]) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                Ok(v.to_vec())
+            }
+
+            fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+            where
+                A: de::SeqAccess<'de>,
+            {
+                let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+                while let Some(b) = seq.next_element::<u8>()? {
+                    out.push(b);
+                }
+                Ok(out)
+            }
+        }
+
+        d.deserialize_any(BytesOrB64Visitor)
+    }
+}
+
+mod serde_b64_array {
+    use super::serde_b64_bytes;
+    use serde::{de, Deserializer, Serializer};
+
+    pub fn serialize<S, const N: usize>(bytes: &[u8; N], s: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serde_b64_bytes::serialize(bytes.as_slice(), s)
+    }
+
+    pub fn deserialize<'de, D, const N: usize>(d: D) -> Result<[u8; N], D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let vec = serde_b64_bytes::deserialize(d)?;
+        let len = vec.len();
+        vec.try_into()
+            .map_err(|_| de::Error::invalid_length(len, &"fixed byte array"))
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RatchetHeader {
+    #[serde(with = "serde_b64_array")]
     pub dh_pub: [u8; 32],
     pub prev_chain_len: u32,
     pub msg_num: u32,
@@ -37,7 +116,9 @@ pub struct RatchetHeader {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RatchetMessage {
     pub header: RatchetHeader,
+    #[serde(with = "serde_b64_array")]
     pub nonce: [u8; 12],
+    #[serde(with = "serde_b64_bytes")]
     pub ciphertext: Vec<u8>,
 }
 

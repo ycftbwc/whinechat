@@ -35,7 +35,7 @@ cpufeatures::new!(cpuid_aes, "aes");
 pub const CIPHER_AES_256_GCM: u8 = 0x01;
 pub const CIPHER_CHACHA20_POLY1305: u8 = 0x02;
 
-pub const PAD_BUCKETS: [usize; 4] = [256, 1024, 4096, 16384];
+pub const PAD_BUCKETS: [usize; 6] = [256, 512, 1024, 2048, 4096, 16384];
 
 /// Serde helper for 64-byte Ed25519 signatures (serde only derives arrays up to 32).
 pub mod serde_sig64 {
@@ -466,8 +466,14 @@ mod tests {
         assert_eq!(short.len(), 256);
         assert_eq!(unpad_envelope(&short).unwrap(), b"hi");
         let med = pad_envelope(&vec![42u8; 300]);
-        assert_eq!(med.len(), 1024);
+        assert_eq!(med.len(), 512);
         assert_eq!(unpad_envelope(&med).unwrap().len(), 300);
+        let mid = pad_envelope(&vec![42u8; 600]);
+        assert_eq!(mid.len(), 1024);
+        assert_eq!(unpad_envelope(&mid).unwrap().len(), 600);
+        let larger = pad_envelope(&vec![42u8; 1200]);
+        assert_eq!(larger.len(), 2048);
+        assert_eq!(unpad_envelope(&larger).unwrap().len(), 1200);
     }
 
     #[test]
