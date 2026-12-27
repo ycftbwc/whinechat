@@ -44,7 +44,7 @@ pub async fn start_webtransport_server(
                 let dg_h = Arc::clone(&h);
                 tokio::spawn(async move {
                     while let Ok(dgram) = dg_conn.receive_datagram().await {
-                        if let Ok(text) = std::str::from_utf8(dgram.payload()) {
+                        if let Ok(text) = std::str::from_utf8(dgram.payload().as_ref()) {
                             let reply = dg_h(text.trim().to_string());
                             let _ = dg_conn.send_datagram(reply.as_bytes());
                         }
@@ -127,7 +127,7 @@ pub async fn send_webtransport_datagram(url: &str, payload: &str) -> Result<Stri
         .await
         .map_err(|_| "webtransport dgram timeout".to_string())?
         .map_err(|e| format!("webtransport dgram recv failed: {e}"))?;
-    Ok(String::from_utf8_lossy(reply.payload()).trim().to_string())
+    Ok(String::from_utf8_lossy(reply.payload().as_ref()).trim().to_string())
 }
 
 #[cfg(test)]
