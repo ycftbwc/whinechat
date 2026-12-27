@@ -21,12 +21,30 @@ object NativeCoreSelfTest {
     private val json = Json { ignoreUnknownKeys = true }
     private val startedOnce = AtomicBoolean(false)
 
+    @Suppress("TooGenericExceptionCaught")
     suspend fun runAll(context: Context): Boolean {
         if (!startedOnce.compareAndSet(false, true)) {
             Log.i(TAG, "Skipping duplicate NativeCoreSelfTest invocation")
             return true
         }
-        val checks = listOf<Pair<String, suspend () -> Unit>>(
+        val checks = cryptoChecks() + transportAndEngineChecks(context)
+        var passed = 0
+        for ((name, block) in checks) {
+            try {
+                Log.i(TAG, "START $name")
+                block()
+                passed += 1
+                Log.i(TAG, "PASS $name")
+            } catch (t: Throwable) {
+                Log.e(TAG, "WHINECHAT_SELFTEST_FAIL: $name -> ${t.message}", t)
+                return false
+            }
+        }
+        Log.i(TAG, "WHINECHAT_SELFTEST_PASS ($passed/${checks.size} checks)")
+        return true
+    }
+
+    private fun cryptoChecks(): List<Pair<String, suspend () -> Unit>> = listOf(
             "01_native_active_version" to {
                 check(NativeCryptoBridge.isNativeActive) { "NativeCryptoBridge.isNativeActive == false" }
                 val ver = NativeCryptoBridge.coreVersion()
@@ -106,6 +124,9 @@ object NativeCoreSelfTest {
                 val need = delta["need"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
                 check(have == listOf("aa".repeat(32)) && need == listOf("cc".repeat(32))) { "Negentropy delta mismatch: $delta" }
             },
+        )
+
+    private fun transportAndEngineChecks(context: Context): List<Pair<String, suspend () -> Unit>> = listOf(
             "07_cbor_sign_verify" to {
                 val seed = "61".repeat(32)
                 val now = System.currentTimeMillis() / 1000L
@@ -181,20 +202,4 @@ object NativeCoreSelfTest {
                 check(msg.deliveryState != DeliveryState.FAILED) { "Engine returned FAILED: ${msg.transportLabel}" }
             },
         )
-
-        var passed = 0
-        for ((name, block) in checks) {
-            try {
-                Log.i(TAG, "START $name")
-                block()
-                passed += 1
-                Log.i(TAG, "PASS $name")
-            } catch (t: Throwable) {
-                Log.e(TAG, "WHINECHAT_SELFTEST_FAIL: $name -> ${t.message}", t)
-                return false
-            }
-        }
-        Log.i(TAG, "WHINECHAT_SELFTEST_PASS ($passed/${checks.size} checks)")
-        return true
-    }
 }

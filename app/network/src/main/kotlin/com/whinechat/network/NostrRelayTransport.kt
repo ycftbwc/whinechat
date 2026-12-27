@@ -168,7 +168,7 @@ class NostrRelayTransport(
             }.getOrDefault(emptyList())
             val candidates = (pickedUrls + newUrls)
                 .distinct()
-                .filter { it !in openSockets && it !in pendingSockets }
+                .filter { !openSockets.containsKey(it) && !pendingSockets.containsKey(it) }
                 .filter { (failedUrlCooldowns[it] ?: 0L) <= now }
             candidates.take(needed).forEach { connectRelay(it) }
         }

@@ -389,7 +389,7 @@ object BtTrackerRendezvous {
         http.newCall(Request.Builder().url(url).get().build()).execute().use { r ->
             if (r.code !in 200..499) return@runCatching null
             val rtt = ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceAtLeast(1)
-            r.body?.bytes()?.let { body ->
+            r.body.bytes().let { body ->
                 val all = parseHttpCompactPeers(body) +
                     parseHttpCompactPeersV6(body) +
                     parseHttpDictPeers(body)

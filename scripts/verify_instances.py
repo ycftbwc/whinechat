@@ -10,12 +10,14 @@ import re
 import socket
 import ssl
 import sys
+import time
 import urllib.request
 
 TIMEOUT = 4.0
 
 SOURCES = {
     "trackers_udp": "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt",
+    "trackers_udp_all": "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_all_udp.txt",
     "trackers_https": "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_all_https.txt",
     "trackers_http": "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_all_http.txt",
     "trackers_ws": "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_all_ws.txt",
@@ -32,9 +34,23 @@ SOURCES = {
 }
 
 def fetch_text(url: str) -> str:
-    req = urllib.request.Request(url, headers={"User-Agent": "whinechat-instance-verifier/1.0"})
-    with urllib.request.urlopen(req, timeout=10) as r:
-        return r.read().decode("utf-8", errors="ignore")
+    candidates = [url]
+    m = re.match(r"^https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)/(.+)$", url)
+    if m:
+        org, repo, ref, path = m.groups()
+        candidates.append(f"https://cdn.jsdelivr.net/gh/{org}/{repo}@{ref}/{path}")
+    last_err = None
+    for cand in candidates:
+        for attempt in range(2):
+            try:
+                req = urllib.request.Request(cand, headers={"User-Agent": "whinechat-instance-verifier/1.0"})
+                with urllib.request.urlopen(req, timeout=10) as r:
+                    return r.read().decode("utf-8", errors="ignore")
+            except Exception as e:
+                last_err = e
+                if attempt == 0:
+                    time.sleep(1.0)
+    raise last_err if last_err is not None else RuntimeError(f"Failed to fetch {url}")
 
 def probe_tcp(host: str, port: int) -> bool:
     try:
@@ -53,14 +69,18 @@ def probe_tls(host: str, port: int = 443) -> bool:
         return False
 
 def probe_https(url: str) -> bool:
-    try:
-        req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "whinechat-instance-verifier/1.0"})
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-            return 200 <= r.status < 500
-    except urllib.error.HTTPError as e:
-        return 200 <= e.code < 500
-    except Exception:
-        return False
+    for method in ("HEAD", "GET"):
+        try:
+            req = urllib.request.Request(url, method=method, headers={"User-Agent": "whinechat-instance-verifier/1.0"})
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+                return 200 <= r.status < 500
+        except urllib.error.HTTPError as e:
+            return 200 <= e.code < 500
+        except Exception:
+            if method == "HEAD":
+                continue
+            return False
+    return False
 
 def probe_udp_tracker(url: str) -> bool:
     try:
@@ -134,57 +154,62 @@ def main() -> int:
     # 3. BitTorrent Trackers across all 4 schemes (ngosang/trackerslist, live-probed).
     tracker_counts = {"udp": 0, "https": 0, "http": 0, "wss": 0}
     seen_tr = set()
-    try:
-        def add_trackers(urls, scheme_key, limit):
-            for t in urls:
-                if t in seen_tr or tracker_counts[scheme_key] >= limit:
-                    continue
-                seen_tr.add(t)
-                host = t.split("://", 1)[1].split("/", 1)[0].split(":")[0]
-                entries.append({"id": f"tracker:{host}:{scheme_key}", "kind": "bt_tracker", "address": t, "operator": host, "country": "GLOBAL"})
-                tracker_counts[scheme_key] += 1
 
-        raw_udp = [l.strip() for l in fetch_text(SOURCES["trackers_udp"]).splitlines() if l.strip().startswith("udp://")][:35]
+    def add_trackers(urls, scheme_key, limit):
+        for t in urls:
+            if t in seen_tr or tracker_counts[scheme_key] >= limit:
+                continue
+            seen_tr.add(t)
+            host = t.split("://", 1)[1].split("/", 1)[0].split(":")[0]
+            entries.append({"id": f"tracker:{host}:{scheme_key}", "kind": "bt_tracker", "address": t, "operator": host, "country": "GLOBAL"})
+            tracker_counts[scheme_key] += 1
+
+    try:
+        raw_udp = []
+        for k in ("trackers_udp", "trackers_udp_all"):
+            try:
+                raw_udp.extend(l.strip() for l in fetch_text(SOURCES[k]).splitlines() if l.strip().startswith("udp://"))
+            except Exception as inner:
+                print(f"UDP tracker source {k} note:", inner, file=sys.stderr)
+        raw_udp = list(dict.fromkeys(raw_udp))[:40]
         with concurrent.futures.ThreadPoolExecutor(max_workers=12) as ex:
             live_udp = [u for u, ok in zip(raw_udp, ex.map(probe_udp_tracker, raw_udp)) if ok]
         add_trackers(live_udp, "udp", 20)
-
-        try:
-            raw_https = [l.strip() for l in fetch_text(SOURCES["trackers_https"]).splitlines() if l.strip().startswith("https://")][:25]
-            with concurrent.futures.ThreadPoolExecutor(max_workers=12) as ex:
-                live_https = [u for u, ok in zip(raw_https, ex.map(probe_https, raw_https)) if ok]
-            add_trackers(live_https, "https", 10)
-        except Exception as e:
-            print("HTTPS tracker note:", e, file=sys.stderr)
-
-        try:
-            raw_http = [l.strip() for l in fetch_text(SOURCES["trackers_http"]).splitlines() if l.strip().startswith("http://")][:20]
-            with concurrent.futures.ThreadPoolExecutor(max_workers=12) as ex:
-                live_http = [u for u, ok in zip(raw_http, ex.map(probe_https, raw_http)) if ok]
-            add_trackers(live_http, "http", 5)
-        except Exception as e:
-            print("HTTP tracker note:", e, file=sys.stderr)
-
-        try:
-            raw_ws = [l.strip() for l in fetch_text(SOURCES["trackers_ws"]).splitlines() if l.strip().startswith("wss://")][:20]
-            def check_ws(u: str) -> bool:
-                host_port = u[6:].split("/", 1)[0]
-                if ":" in host_port and not host_port.startswith("["):
-                    h, ps = host_port.rsplit(":", 1)
-                    return probe_tls(h, int(ps))
-                return probe_tls(host_port, 443)
-            with concurrent.futures.ThreadPoolExecutor(max_workers=12) as ex:
-                live_ws = [u for u, ok in zip(raw_ws, ex.map(check_ws, raw_ws)) if ok]
-            add_trackers(live_ws, "wss", 5)
-        except Exception as e:
-            print("WSS tracker note:", e, file=sys.stderr)
-
-        counts["bt_tracker"] = sum(tracker_counts.values())
-        counts["bt_tracker_schemes"] = tracker_counts
     except Exception as e:
-        print("Tracker fetch failed:", e, file=sys.stderr)
-        counts["bt_tracker"] = 0
-        counts["bt_tracker_schemes"] = tracker_counts
+        print("UDP tracker note:", e, file=sys.stderr)
+
+    try:
+        raw_https = [l.strip() for l in fetch_text(SOURCES["trackers_https"]).splitlines() if l.strip().startswith("https://")][:25]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=12) as ex:
+            live_https = [u for u, ok in zip(raw_https, ex.map(probe_https, raw_https)) if ok]
+        add_trackers(live_https, "https", 10)
+    except Exception as e:
+        print("HTTPS tracker note:", e, file=sys.stderr)
+
+    try:
+        raw_http = [l.strip() for l in fetch_text(SOURCES["trackers_http"]).splitlines() if l.strip().startswith("http://")][:20]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=12) as ex:
+            live_http = [u for u, ok in zip(raw_http, ex.map(probe_https, raw_http)) if ok]
+        add_trackers(live_http, "http", 5)
+    except Exception as e:
+        print("HTTP tracker note:", e, file=sys.stderr)
+
+    try:
+        raw_ws = [l.strip() for l in fetch_text(SOURCES["trackers_ws"]).splitlines() if l.strip().startswith("wss://")][:20]
+        def check_ws(u: str) -> bool:
+            host_port = u[6:].split("/", 1)[0]
+            if ":" in host_port and not host_port.startswith("["):
+                h, ps = host_port.rsplit(":", 1)
+                return probe_tls(h, int(ps))
+            return probe_tls(host_port, 443)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=12) as ex:
+            live_ws = [u for u, ok in zip(raw_ws, ex.map(check_ws, raw_ws)) if ok]
+        add_trackers(live_ws, "wss", 5)
+    except Exception as e:
+        print("WSS tracker note:", e, file=sys.stderr)
+
+    counts["bt_tracker"] = sum(tracker_counts.values())
+    counts["bt_tracker_schemes"] = tracker_counts
 
     # 4. Nostr WSS relays (live TLS 443 probe).
     try:
