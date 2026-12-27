@@ -181,7 +181,7 @@ class DirectTcpTransport(
 
                 "mls_welcome", "mls_commit", "mls_group_info",
                 "webrtc_offer", "webrtc_answer", "group_rekey",
-                "device_sync", "revocation", "rs_shard",
+                "device_sync", "revocation", "rs_shard", "chunk",
                 -> {
                     onIncomingEnvelope(line, remoteHost)
                 }

@@ -22,8 +22,8 @@ object EnvelopeChunker {
         val maxB64Chars = (maxChunkBytes - 88).coerceAtLeast(32)
         val rawSliceBytes = ((maxB64Chars / 4) * 3).coerceAtLeast(16)
         val slices = raw.toList().chunked(rawSliceBytes).map { it.toByteArray() }
-        val total = slices.size.coerceAtMost(32)
-        if (slices.size > 32) return emptyList()
+        val total = slices.size
+        if (total > MAX_CHUNKS) return emptyList()
         return slices.mapIndexed { idx, slice ->
             val b64 = Base64.getEncoder().encodeToString(slice)
             buildJsonObject {
@@ -55,7 +55,7 @@ object EnvelopeChunker {
             val idx = obj["i"]?.jsonPrimitive?.intOrNull ?: return null
             val total = obj["n"]?.jsonPrimitive?.intOrNull ?: return null
             val b64 = obj["d"]?.jsonPrimitive?.content ?: return null
-            if (total !in 1..32 || idx !in 0 until total) return null
+            if (total !in 1..MAX_CHUNKS || idx !in 0 until total) return null
             val bytes = runCatching { Base64.getDecoder().decode(b64) }.getOrNull() ?: return null
 
             val entry = pending.getOrPut(orig) { PendingEntry(total, nowMs) }
@@ -83,4 +83,6 @@ object EnvelopeChunker {
             }
         }
     }
+
+    const val MAX_CHUNKS = 128
 }

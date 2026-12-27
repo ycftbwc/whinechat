@@ -102,7 +102,7 @@ class MainActivityLaunchTest {
             appContext = ctx,
             identityRepo = com.whinechat.data.LocalIdentityRepository(ctx, com.whinechat.data.KeystoreKeyManager(ctx)),
             db = testDb,
-            tagEngine = com.whinechat.data.TagEngine(),
+            tagEngine = com.whinechat.data.TagEngine(emptyList()),
             signalReader = PassiveSignalReader(ctx),
             engine = com.whinechat.network.LocalOfflineEngine(),
         )

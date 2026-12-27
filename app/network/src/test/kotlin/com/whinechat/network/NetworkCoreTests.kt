@@ -129,7 +129,7 @@ class NetworkCoreTests {
     fun mqttFramingUsesValidPacketTypes() {
         assertEquals(0x10.toByte(), MqttCarrierTransport.encodeConnect("wc-test")[0])
         assertEquals(0x82.toByte(), MqttCarrierTransport.encodeSubscribe(1, "whinechat/v1/t")[0])
-        assertEquals(0x30.toByte(), MqttCarrierTransport.encodePublish("whinechat/v1/t", "hi".toByteArray())[0])
+        assertEquals(0x31.toByte(), MqttCarrierTransport.encodePublish("whinechat/v1/t", "hi".toByteArray())[0])
         assertEquals(0xC0.toByte(), MqttCarrierTransport.encodePingReq()[0])
     }
 

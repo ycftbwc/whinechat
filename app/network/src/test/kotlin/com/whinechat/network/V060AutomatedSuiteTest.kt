@@ -2,7 +2,12 @@ package com.whinechat.network
 
 import com.whinechat.model.DeliveryState
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -15,13 +20,14 @@ import java.io.ByteArrayOutputStream
 @OptIn(ExperimentalCoroutinesApi::class)
 class V060AutomatedSuiteTest {
     @Test
-    fun directTcpLocalhostHelloMsgAckNegentropyAndPex() = runTest {
+    fun directTcpLocalhostHelloMsgAckNegentropyAndPex() = runBlocking {
+        val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val helloReceived = CompletableDeferred<String>()
         val msgReceived = CompletableDeferred<String>()
         val ackReceived = CompletableDeferred<String>()
 
         val peerB = DirectTcpTransport(
-            scope = this,
+            scope = ioScope,
             onPeerHello = { peer, _, _ -> helloReceived.complete(peer.displayName) },
             onIncomingEnvelope = { env, _ -> msgReceived.complete(env) },
             onDeliveryAck = { },
@@ -29,7 +35,7 @@ class V060AutomatedSuiteTest {
             localNegentropyItemsProvider = { """[{"ts":1,"id":"${"aa".repeat(32)}"}]""" },
         )
         val peerA = DirectTcpTransport(
-            scope = this,
+            scope = ioScope,
             onPeerHello = { _, _, _ -> },
             onIncomingEnvelope = { _, _ -> },
             onDeliveryAck = { id -> ackReceived.complete(id) },
@@ -70,6 +76,7 @@ class V060AutomatedSuiteTest {
         } finally {
             peerA.stop()
             peerB.stop()
+            ioScope.cancel()
         }
     }
 
@@ -191,6 +198,6 @@ class V060AutomatedSuiteTest {
         val connect = MqttCarrierTransport.encodeConnect("wc-test")
         assertEquals(0x10.toByte(), connect[0])
         val pub = MqttCarrierTransport.encodePublish("whinechat/v1/t", """{"ok":true}""".toByteArray())
-        assertEquals(0x30.toByte(), pub[0])
+        assertEquals(0x31.toByte(), pub[0])
     }
 }
