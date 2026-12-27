@@ -236,6 +236,14 @@ enum class ForcedTransportMode(val label: String) {
 }
 
 @Serializable
+data class LiveActivityEvent(
+    val id: String,
+    val timestampEpochSec: Long,
+    val summary: String,
+    val category: String = "peer",
+)
+
+@Serializable
 data class NetworkSnapshot(
     val plainStatusSentence: String = "Ready locally. Waiting for nearby peers or internet.",
     val isOnline: Boolean = false,
@@ -268,6 +276,7 @@ data class NetworkSnapshot(
     val bundlePoolBytes: Long = 0L,
     val coreInfo: String = "",
     val transports: List<TransportStatusItem> = emptyList(),
+    val recentEvents: List<LiveActivityEvent> = emptyList(),
 )
 
 @Serializable

@@ -59,15 +59,13 @@ pub async fn build_overlay_swarm(cfg: &OverlayConfig) -> Result<Swarm<WhineChatB
         .map_err(|e| e.to_string())?
         .with_quic();
 
-    // Android lacks /etc/resolv.conf; calling libp2p's `.with_dns()` triggers
-    // hickory-resolver's `ndk_context::android_context()` panic (SIGABRT when
-    // panic=abort). Supply an explicit Quad9 resolver config on Android instead.
+    // Android lacks /etc/resolv.conf; both `.with_dns()` and `.with_websocket()`
+    // invoke `libp2p_dns::tokio::Transport::system()` -> `ndk_context::android_context()`
+    // panic (SIGABRT when panic=abort). Use explicit Quad9 DNS and skip libp2p's
+    // websocket wrapper on Android (Nostr handles TLS WebSockets natively).
     macro_rules! finish_overlay {
-        ($dns_builder:expr) => {
-            $dns_builder
-                .with_websocket(noise::Config::new, yamux::Config::default)
-                .await
-                .map_err(|e| e.to_string())?
+        ($relay_phase:expr) => {
+            $relay_phase
                 .with_relay_client(noise::Config::new, yamux::Config::default)
                 .map_err(|e| e.to_string())?
                 .with_behaviour(move |key, relay_client| {
@@ -117,7 +115,12 @@ pub async fn build_overlay_swarm(cfg: &OverlayConfig) -> Result<Swarm<WhineChatB
     ));
 
     #[cfg(not(target_os = "android"))]
-    let swarm = finish_overlay!(base.with_dns().map_err(|e| e.to_string())?);
+    let swarm = finish_overlay!(base
+        .with_dns()
+        .map_err(|e| e.to_string())?
+        .with_websocket(noise::Config::new, yamux::Config::default)
+        .await
+        .map_err(|e| e.to_string())?);
 
     Ok(swarm)
 }

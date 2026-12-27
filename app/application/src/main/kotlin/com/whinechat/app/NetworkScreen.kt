@@ -26,10 +26,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -197,6 +200,63 @@ fun NetworkScreen(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(0.44f),
                     )
+                }
+            }
+        }
+
+        // Live activity feed showing peer discoveries, transport transitions, and ACKs in real time.
+        if (snapshot.recentEvents.isNotEmpty()) {
+            var liveNowSec by remember { mutableLongStateOf(System.currentTimeMillis() / 1000L) }
+            LaunchedEffect(snapshot.recentEvents.firstOrNull()?.id) {
+                while (snapshot.recentEvents.isNotEmpty()) {
+                    liveNowSec = System.currentTimeMillis() / 1000L
+                    delay(5_000L)
+                }
+            }
+            ConstellationCard {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(extended.success),
+                    )
+                    Text("Live activity", style = MaterialTheme.typography.titleMedium)
+                }
+                snapshot.recentEvents.take(6).forEach { ev ->
+                    val dotColor = when (ev.category) {
+                        "peer" -> extended.success
+                        "transport" -> MaterialTheme.colorScheme.primary
+                        "instance" -> extended.highlight
+                        else -> MaterialTheme.colorScheme.secondary
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(dotColor),
+                        )
+                        Text(
+                            text = ev.summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = formatRelativeAge(liveNowSec - ev.timestampEpochSec),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
@@ -377,4 +437,11 @@ private fun formatBytes(bytes: Long): String {
     if (kb < 1024.0) return "${"%.1f".format(kb)} KB"
     val mb = kb / 1024.0
     return "${"%.1f".format(mb)} MB"
+}
+
+internal fun formatRelativeAge(ageSec: Long): String = when {
+    ageSec < 5L -> "just now"
+    ageSec < 60L -> "${ageSec}s ago"
+    ageSec < 3600L -> "${ageSec / 60L}m ago"
+    else -> "${ageSec / 3600L}h ago"
 }

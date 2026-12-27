@@ -294,6 +294,7 @@ fun WhineChatRoot(
                     peers = peers,
                     existingGroups = threads.filter { it.isGroup },
                     networkSummary = snapshot.plainStatusSentence,
+                    liveEvents = snapshot.recentEvents,
                     mode = discoveryMode,
                     onModeChange = { discoveryMode = it },
                     onRequestChat = { peer ->

@@ -20,6 +20,7 @@ import com.whinechat.model.DeliveryState
 import com.whinechat.model.ForcedTransportMode
 import com.whinechat.model.IdentityProfile
 import com.whinechat.model.InstanceEntry
+import com.whinechat.model.LiveActivityEvent
 import com.whinechat.model.MeshMode
 import com.whinechat.model.NetworkSnapshot
 import com.whinechat.model.NodeTier
@@ -122,6 +123,7 @@ class RustBackedEngine(
     private val shardBuffer = ConcurrentHashMap<String, MutableList<String>>()
     private val seenMessageIds = ConcurrentHashMap.newKeySet<String>()
     private val bundlePool = MeshBundlePool(maxPoolBytes = 5L * 1024L * 1024L)
+    private val liveEvents = ArrayDeque<LiveActivityEvent>(24)
     private val bleBeaconCount = AtomicInteger(0)
     @Volatile private var localMlsKeyPackageB64: String = ""
     @Volatile private var localRestrictedTags: List<String> = emptyList()
@@ -590,11 +592,30 @@ class RustBackedEngine(
                 ensureEmbeddedPrivacyRouters(ctx)
             }
         }
-        // Lightweight background event pump for embedded libp2p, WebRTC, Reticulum, Tor, and I2P status.
+        // Lightweight background event pump + 30s live discovery pulse.
         scope.launch {
+            var pulseTick = 0
             while (started) {
                 delay(2_500L)
+                pulseTick += 1
                 runCatching {
+                    if (pulseTick % 12 == 0) {
+                        if (!ghostModeActive) {
+                            val day = System.currentTimeMillis() / 1000L / 86_400L
+                            val tag = localPublicTags.firstOrNull() ?: "whinechat"
+                            val ih = NativeCryptoBridge.deriveRendezvousTopicHex(tag, null, day)
+                            NativeCryptoBridge.lsdAnnounceTopic(ih, "")
+                            localProfile?.let { me ->
+                                val port = directTcp.listeningPort.takeIf { it > 0 } ?: 4001
+                                NativeCryptoBridge.reticulumAnnounce(me.publicKeyHex.take(32), "$port:${me.displayName}")
+                            }
+                            NativeCryptoBridge.libp2pRendezvousDiscover("whinechat")
+                        }
+                        if (forcedTransport != ForcedTransportMode.LOCAL_ONLY && StunReachabilityProber.hasActiveInternet(ctx)) {
+                            pollInternetMailboxes()
+                            syncNodeMailboxes()
+                        }
+                    }
                     val lpEvents = NativeCryptoBridge.libp2pPollEvents()
                     if (lpEvents != "[]") {
                         json.parseToJsonElement(lpEvents).jsonArray.forEach { el ->
@@ -923,6 +944,7 @@ class RustBackedEngine(
     private fun ingestGossipedInstances(entriesJson: String) {
         val added = NativeCryptoBridge.poolIngestGossipJson(entriesJson, 400)
         if (added <= 0) return
+        pushLiveEvent("Learned $added new network instance(s)", "instance")
         runCatching {
             json.parseToJsonElement(entriesJson).jsonArray.forEach { el ->
                 val obj = el.jsonObject
@@ -1805,6 +1827,7 @@ class RustBackedEngine(
         outboxQueue.remove(msgId)
         scope.launch { runCatching { outboxDao?.delete(msgId) } }
         _delivery.tryEmit(DeliveryUpdate(msgId, DeliveryState.DELIVERED, 1, transportLabel))
+        pushLiveEvent("Delivered message via $transportLabel", "message")
         updateCounters()
     }
 
@@ -2461,11 +2484,30 @@ class RustBackedEngine(
         runCatching { cm.registerNetworkCallback(NetworkRequest.Builder().build(), cb) }
     }
 
+    private fun pushLiveEvent(summary: String, category: String) {
+        val event = LiveActivityEvent(
+            id = UUID.randomUUID().toString(),
+            timestampEpochSec = System.currentTimeMillis() / 1000L,
+            summary = summary,
+            category = category,
+        )
+        val snapshotList = synchronized(liveEvents) {
+            liveEvents.addFirst(event)
+            while (liveEvents.size > 20) liveEvents.removeLast()
+            liveEvents.toList()
+        }
+        _snapshot.update { it.copy(recentEvents = snapshotList) }
+    }
+
     private fun recordDiscoveredPeer(peer: PeerSummary) {
+        val isNew = !peerMap.containsKey(peer.publicKeyHex)
         peerMap[peer.publicKeyHex] = peer
         val list = peerMap.values.sortedByDescending { it.lastSeenEpochSec }
         _peers.value = list
         _snapshot.update { it.copy(nearbyPeers = list.count { p -> p.isNearbyRadio }) }
+        if (isNew) {
+            pushLiveEvent("Found ${peer.displayName} via ${peer.coarseLocationLabel ?: "mesh"}", "peer")
+        }
         runCatching { recomputeDutyCycleAndBattery() }
     }
 
@@ -2482,12 +2524,25 @@ class RustBackedEngine(
     }
 
     private fun updateTransport(id: String, working: Boolean, latencyMs: Int, note: String) {
+        var transition: Pair<String, String>? = null
         _snapshot.update { cur ->
             val updated = cur.transports.map { t ->
-                if (t.id == id) t.copy(working = working, latencyMs = latencyMs, statusNote = note) else t
+                if (t.id == id) {
+                    if (t.working != working) {
+                        transition = if (working) {
+                            "${t.displayName} online ($note)" to "transport"
+                        } else {
+                            "${t.displayName} offline" to "transport"
+                        }
+                    }
+                    t.copy(working = working, latencyMs = latencyMs, statusNote = note)
+                } else {
+                    t
+                }
             }
             cur.copy(transports = updated)
         }
+        transition?.let { (msg, cat) -> pushLiveEvent(msg, cat) }
     }
 
     private fun recomputePlainStatus() {

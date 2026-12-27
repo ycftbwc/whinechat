@@ -2,6 +2,7 @@ package com.whinechat.app
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -38,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -68,9 +71,11 @@ import com.whinechat.designsystem.StatePlaceholder
 import com.whinechat.designsystem.TagPill
 import com.whinechat.model.ChatThread
 import com.whinechat.model.DiscoveryMode
+import com.whinechat.model.LiveActivityEvent
 import com.whinechat.model.PeerSummary
 import com.whinechat.model.TagItem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.hypot
 
@@ -90,6 +95,7 @@ fun DiscoverScreen(
     existingGroups: List<ChatThread> = emptyList(),
     onInvitePeerToGroup: (PeerSummary, ChatThread) -> Unit = { _, _ -> },
     networkSummary: String = "",
+    liveEvents: List<LiveActivityEvent> = emptyList(),
     initialListView: Boolean = false,
     allowDebugSamplePeers: Boolean = BuildConfig.DEBUG,
 ) {
@@ -144,6 +150,14 @@ fun DiscoverScreen(
         val raw = buildGraphModel(myHandle, myTags, filteredPeers)
         laidOutGraph = withContext(Dispatchers.Default) {
             ConstellationLayoutEngine.layout(raw, reducedMotion = reducedMotion)
+        }
+    }
+
+    var liveNowSec by remember { mutableLongStateOf(System.currentTimeMillis() / 1000L) }
+    LaunchedEffect(liveEvents.isNotEmpty()) {
+        while (liveEvents.isNotEmpty()) {
+            liveNowSec = System.currentTimeMillis() / 1000L
+            delay(5_000L)
         }
     }
 
@@ -228,6 +242,48 @@ fun DiscoverScreen(
                             text = "List",
                             style = MaterialTheme.typography.labelSmall,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        if (liveEvents.isNotEmpty() || peers.isNotEmpty()) {
+            val latest = liveEvents.firstOrNull()
+            Surface(
+                shape = ConstellationShapes.Pill,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(ConstellationSpacing.Sm),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(ConstellationTheme.extendedColors.success),
+                    )
+                    Text(
+                        text = if (latest != null) {
+                            "Live · ${peers.size} peers · ${latest.summary}"
+                        } else {
+                            "Live · ${peers.size} peers"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (latest != null) {
+                        Text(
+                            text = formatRelativeAge(liveNowSec - latest.timestampEpochSec),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
