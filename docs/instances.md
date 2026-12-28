@@ -1,6 +1,6 @@
 # Public Infrastructure & Instance Lists
 
-> Last live-verified in CI: **2026-12-27T10:52:58Z** (unsigned pending release signing key).
+> Last live-verified in CI: **2026-12-28T12:45:34Z** (unsigned pending release signing key).
 
 ## Live Pool Summary
 

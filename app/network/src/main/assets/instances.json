@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-27T10:52:58Z",
+  "generated_at": "2026-12-28T12:45:34Z",
   "release_signer_pubkey_hex": "",
   "signature_hex": "",
   "counts": {
@@ -275,6 +275,13 @@
       "country": "GLOBAL"
     },
     {
+      "id": "tracker:tracker.opentrackr.org:udp",
+      "kind": "bt_tracker",
+      "address": "udp://tracker.opentrackr.org:1337/announce",
+      "operator": "tracker.opentrackr.org",
+      "country": "GLOBAL"
+    },
+    {
       "id": "tracker:open.stealth.si:udp",
       "kind": "bt_tracker",
       "address": "udp://open.stealth.si:80/announce",
@@ -310,13 +317,6 @@
       "country": "GLOBAL"
     },
     {
-      "id": "tracker:tracker.theoks.net:udp",
-      "kind": "bt_tracker",
-      "address": "udp://tracker.theoks.net:6969/announce",
-      "operator": "tracker.theoks.net",
-      "country": "GLOBAL"
-    },
-    {
       "id": "tracker:tracker-udp.gbitt.info:udp",
       "kind": "bt_tracker",
       "address": "udp://tracker-udp.gbitt.info:80/announce",
@@ -342,13 +342,6 @@
       "kind": "bt_tracker",
       "address": "udp://tracker.corpscorp.online:80/announce",
       "operator": "tracker.corpscorp.online",
-      "country": "GLOBAL"
-    },
-    {
-      "id": "tracker:tracker2.dler.org:udp",
-      "kind": "bt_tracker",
-      "address": "udp://tracker2.dler.org:80/announce",
-      "operator": "tracker2.dler.org",
       "country": "GLOBAL"
     },
     {
@@ -387,10 +380,10 @@
       "country": "GLOBAL"
     },
     {
-      "id": "tracker:tracker.opentrackr.org:udp",
+      "id": "tracker:tracker2.dler.org:udp",
       "kind": "bt_tracker",
-      "address": "udp://tracker.opentrackr.org:1337/announce",
-      "operator": "tracker.opentrackr.org",
+      "address": "udp://tracker2.dler.org:80/announce",
+      "operator": "tracker2.dler.org",
       "country": "GLOBAL"
     },
     {
@@ -412,6 +405,13 @@
       "kind": "bt_tracker",
       "address": "udp://tracker.opentrackr.com:6969/announce",
       "operator": "tracker.opentrackr.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "tracker:tracker.ilibr.org:udp",
+      "kind": "bt_tracker",
+      "address": "udp://tracker.ilibr.org:6969/announce",
+      "operator": "tracker.ilibr.org",
       "country": "GLOBAL"
     },
     {
@@ -513,10 +513,10 @@
       "country": "GLOBAL"
     },
     {
-      "id": "tracker:tracker.dler.org:http",
+      "id": "tracker:tracker.dler.com:http",
       "kind": "bt_tracker",
-      "address": "http://tracker.dler.org:6969/announce",
-      "operator": "tracker.dler.org",
+      "address": "http://tracker.dler.com:6969/announce",
+      "operator": "tracker.dler.com",
       "country": "GLOBAL"
     },
     {
@@ -548,13 +548,6 @@
       "country": "GLOBAL"
     },
     {
-      "id": "nostr:relay.damus.io",
-      "kind": "nostr",
-      "address": "wss://relay.damus.io",
-      "operator": "relay.damus.io",
-      "country": "GLOBAL"
-    },
-    {
       "id": "nostr:relay.primal.net",
       "kind": "nostr",
       "address": "wss://relay.primal.net",
@@ -573,13 +566,6 @@
       "kind": "nostr",
       "address": "wss://relay.snort.social",
       "operator": "relay.snort.social",
-      "country": "GLOBAL"
-    },
-    {
-      "id": "nostr:nostr.bitcoiner.social",
-      "kind": "nostr",
-      "address": "wss://nostr.bitcoiner.social",
-      "operator": "nostr.bitcoiner.social",
       "country": "GLOBAL"
     },
     {
@@ -615,13 +601,6 @@
       "kind": "nostr",
       "address": "wss://nostr.land",
       "operator": "nostr.land",
-      "country": "GLOBAL"
-    },
-    {
-      "id": "nostr:offchain.pub",
-      "kind": "nostr",
-      "address": "wss://offchain.pub",
-      "operator": "offchain.pub",
       "country": "GLOBAL"
     },
     {
@@ -748,6 +727,27 @@
       "kind": "nostr",
       "address": "wss://relay.fountain.fm",
       "operator": "relay.fountain.fm",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:purplerelay.com",
+      "kind": "nostr",
+      "address": "wss://purplerelay.com",
+      "operator": "purplerelay.com",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:filter.nostr.wine",
+      "kind": "nostr",
+      "address": "wss://filter.nostr.wine",
+      "operator": "filter.nostr.wine",
+      "country": "GLOBAL"
+    },
+    {
+      "id": "nostr:relay.us.whitenoise.chat",
+      "kind": "nostr",
+      "address": "wss://relay.us.whitenoise.chat",
+      "operator": "relay.us.whitenoise.chat",
       "country": "GLOBAL"
     },
     {
